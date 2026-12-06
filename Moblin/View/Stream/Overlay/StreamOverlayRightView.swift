@@ -84,7 +84,7 @@ private struct ReplayStatusView: View {
 }
 
 private struct CollapsedAdsRemainingTimerView: View {
-    @ObservedObject var status: StatusTopRight
+    let adsRemainingTimerStatus: String
 
     var body: some View {
         HStack(spacing: 1) {
@@ -92,7 +92,7 @@ private struct CollapsedAdsRemainingTimerView: View {
                 .frame(width: 17, height: 17)
                 .padding(.horizontal, 2)
                 .foregroundStyle(.white)
-            Text(status.adsRemainingTimerStatus)
+            Text(adsRemainingTimerStatus)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 2)
         }
@@ -107,17 +107,17 @@ private struct CollapsedAdsRemainingTimerView: View {
 
 private struct AdsRemainingTimerView: View {
     let model: Model
-    @ObservedObject var status: StatusTopRight
+    let adsRemainingTimerStatus: String
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     var body: some View {
         if model.isShowingStatusAdsRemainingTimer() {
             if textPlacement == .hide {
-                CollapsedAdsRemainingTimerView(status: status)
+                CollapsedAdsRemainingTimerView(adsRemainingTimerStatus: adsRemainingTimerStatus)
             } else {
                 StreamOverlayIconAndTextView(
                     icon: "cup.and.saucer",
-                    text: "\(status.adsRemainingTimerStatus) seconds",
+                    text: "\(adsRemainingTimerStatus) seconds",
                     textPlacement: textPlacement
                 )
             }
@@ -275,13 +275,14 @@ private struct MoblinkStatusView: View {
 private struct RemoteControlStatusView: View {
     let model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let remoteControlStatus: String
+    let remoteControlOk: Bool
     @ObservedObject var streamer: SettingsRemoteControlStreamer
     @ObservedObject var assistant: SettingsRemoteControlAssistant
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     private func remoteControlColor() -> Color {
-        if status.remoteControlOk {
+        if remoteControlOk {
             .white
         } else {
             .red
@@ -292,7 +293,7 @@ private struct RemoteControlStatusView: View {
         if model.isShowingStatusRemoteControl() {
             StreamOverlayIconAndTextView(
                 icon: "appletvremote.gen1",
-                text: status.remoteControlStatus,
+                text: remoteControlStatus,
                 textPlacement: textPlacement,
                 color: remoteControlColor()
             )
@@ -303,7 +304,8 @@ private struct RemoteControlStatusView: View {
 private struct MoblinCloudStatusView: View {
     let model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let moblinCloudStatus: String
+    let moblinCloudOk: Bool
     @ObservedObject var moblinCloud: SettingsMoblinCloud
     let textPlacement: StreamOverlayIconAndTextPlacement
 
@@ -311,9 +313,9 @@ private struct MoblinCloudStatusView: View {
         if model.isShowingStatusMoblinCloud() {
             StreamOverlayIconAndTextView(
                 icon: "cloud",
-                text: status.moblinCloudStatus,
+                text: moblinCloudStatus,
                 textPlacement: textPlacement,
-                color: status.moblinCloudOk ? .white : .red
+                color: moblinCloudOk ? .white : .red
             )
         }
     }
@@ -322,14 +324,14 @@ private struct MoblinCloudStatusView: View {
 private struct DjiDevicesStatusView: View {
     let model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let djiDevicesStatus: String
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     var body: some View {
         if model.isShowingStatusDjiDevices() {
             StreamOverlayIconAndTextView(
                 icon: "appletvremote.gen1",
-                text: status.djiDevicesStatus,
+                text: djiDevicesStatus,
                 textPlacement: textPlacement,
                 color: .white
             )
@@ -340,14 +342,14 @@ private struct DjiDevicesStatusView: View {
 private struct GameControllersStatusView: View {
     let model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let gameControllersTotal: String
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     var body: some View {
         if model.isShowingStatusGameController() {
             StreamOverlayIconAndTextView(
                 icon: "gamecontroller",
-                text: status.gameControllersTotal,
+                text: gameControllersTotal,
                 textPlacement: textPlacement
             )
         }
@@ -377,14 +379,14 @@ private struct LocationStatusView: View {
     @EnvironmentObject var model: Model
     @ObservedObject var show: SettingsShow
     @ObservedObject var location: SettingsLocation
-    @ObservedObject var status: StatusTopRight
+    let locationStatus: String
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     var body: some View {
         if model.isShowingStatusLocation() {
             StreamOverlayIconAndTextView(
                 icon: "location",
-                text: status.location,
+                text: locationStatus,
                 textPlacement: textPlacement
             )
         }
@@ -408,43 +410,20 @@ private struct RecordingStatusView: View {
     }
 }
 
-private struct BrowserWidgetsStatusView: View {
-    @EnvironmentObject var model: Model
-    @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
-    let textPlacement: StreamOverlayIconAndTextPlacement
-
-    var body: some View {
-        if model.isShowingStatusBrowserWidgets() {
-            StreamOverlayIconAndTextView(
-                icon: "globe",
-                text: status.browserWidgetsStatus,
-                textPlacement: textPlacement
-            )
-        }
-    }
-}
-
 private struct CatPrinterStatusView: View {
     @EnvironmentObject var model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let catPrinterStatus: String
+    let color: Color
     let textPlacement: StreamOverlayIconAndTextPlacement
-
-    private func catPrinterColor() -> Color {
-        if model.isAnyCatPrinterConfigured(), !model.areAllCatPrintersConnected() {
-            return .red
-        }
-        return .white
-    }
 
     var body: some View {
         if model.isShowingStatusCatPrinter() {
             StreamOverlayIconAndTextView(
                 icon: "pawprint",
-                text: status.catPrinterStatus,
+                text: catPrinterStatus,
                 textPlacement: textPlacement,
-                color: catPrinterColor()
+                color: color
             )
         }
     }
@@ -453,23 +432,17 @@ private struct CatPrinterStatusView: View {
 private struct WorkoutDeviceStatusView: View {
     @EnvironmentObject var model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let workoutDeviceStatus: String
+    let color: Color
     let textPlacement: StreamOverlayIconAndTextPlacement
-
-    private func workoutDeviceColor() -> Color {
-        if model.isAnyWorkoutDeviceConfigured(), !model.areAllWorkoutDevicesConnected() {
-            return .red
-        }
-        return .white
-    }
 
     var body: some View {
         if model.isShowingStatusWorkoutDevice() {
             StreamOverlayIconAndTextView(
                 icon: "figure.walk.motion",
-                text: status.workoutDeviceStatus,
+                text: workoutDeviceStatus,
                 textPlacement: textPlacement,
-                color: workoutDeviceColor()
+                color: color
             )
         }
     }
@@ -478,14 +451,14 @@ private struct WorkoutDeviceStatusView: View {
 private struct FixedHorizonStatusView: View {
     let model: Model
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let fixedHorizonStatus: String
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     var body: some View {
         if model.isShowingStatusFixedHorizon() {
             StreamOverlayIconAndTextView(
                 icon: "circle.and.line.horizontal",
-                text: status.fixedHorizonStatus,
+                text: fixedHorizonStatus,
                 textPlacement: textPlacement
             )
         }
@@ -494,16 +467,18 @@ private struct FixedHorizonStatusView: View {
 
 private struct BlackSharkCoolerDeviceStatusView: View {
     @ObservedObject var show: SettingsShow
-    @ObservedObject var status: StatusTopRight
+    let deviceState: BlackSharkCoolerDeviceState?
+    let phoneTemp: Int?
+    let exhaustTemp: Int?
     let textPlacement: StreamOverlayIconAndTextPlacement
 
     var body: some View {
-        if status.blackSharkCoolerDeviceState == .connected {
+        if deviceState == .connected {
             StreamOverlayIconAndTextView(
                 icon: "fan",
                 text: """
-                \(String(status.blackSharkCoolerPhoneTemp ?? 0)) °C / \
-                \(String(status.blackSharkCoolerExhaustTemp ?? 0)) °C
+                \(String(phoneTemp ?? 0)) °C / \
+                \(String(exhaustTemp ?? 0)) °C
                 """,
                 textPlacement: textPlacement
             )
@@ -546,9 +521,23 @@ private struct StatusesView: View {
     @ObservedObject var status: StatusTopRight
     let textPlacement: StreamOverlayIconAndTextPlacement
 
+    private func catPrinterColor() -> Color {
+        if model.isAnyCatPrinterConfigured(), !model.areAllCatPrintersConnected() {
+            return .red
+        }
+        return .white
+    }
+
+    private func workoutDeviceColor() -> Color {
+        if model.isAnyWorkoutDeviceConfigured(), !model.areAllWorkoutDevicesConnected() {
+            return .red
+        }
+        return .white
+    }
+
     var body: some View {
         AdsRemainingTimerView(model: model,
-                              status: model.statusTopRight,
+                              adsRemainingTimerStatus: status.adsRemainingTimerStatus,
                               textPlacement: textPlacement)
         IngestsStatusView(model: model,
                           show: model.database.show,
@@ -564,22 +553,24 @@ private struct StatusesView: View {
                           textPlacement: textPlacement)
         RemoteControlStatusView(model: model,
                                 show: model.database.show,
-                                status: model.statusTopRight,
+                                remoteControlStatus: status.remoteControlStatus,
+                                remoteControlOk: status.remoteControlOk,
                                 streamer: model.database.remoteControl.streamer,
                                 assistant: model.database.remoteControl.assistant,
                                 textPlacement: textPlacement)
         MoblinCloudStatusView(model: model,
                               show: model.database.show,
-                              status: model.statusTopRight,
+                              moblinCloudStatus: status.moblinCloudStatus,
+                              moblinCloudOk: status.moblinCloudOk,
                               moblinCloud: model.database.moblinCloud,
                               textPlacement: textPlacement)
         DjiDevicesStatusView(model: model,
                              show: model.database.show,
-                             status: model.statusTopRight,
+                             djiDevicesStatus: status.djiDevicesStatus,
                              textPlacement: textPlacement)
         GameControllersStatusView(model: model,
                                   show: model.database.show,
-                                  status: model.statusTopRight,
+                                  gameControllersTotal: status.gameControllersTotal,
                                   textPlacement: textPlacement)
         BitrateStatusView(model: model,
                           show: model.database.show,
@@ -597,7 +588,7 @@ private struct StatusesView: View {
         LocationStatusView(
             show: model.database.show,
             location: model.database.location,
-            status: model.statusTopRight,
+            locationStatus: status.location,
             textPlacement: textPlacement
         )
         RecordingStatusView(
@@ -605,30 +596,29 @@ private struct StatusesView: View {
             recording: model.recording,
             textPlacement: textPlacement
         )
-        BrowserWidgetsStatusView(
-            show: model.database.show,
-            status: model.statusTopRight,
-            textPlacement: textPlacement
-        )
         CatPrinterStatusView(
             show: model.database.show,
-            status: model.statusTopRight,
+            catPrinterStatus: status.catPrinterStatus,
+            color: catPrinterColor(),
             textPlacement: textPlacement
         )
         WorkoutDeviceStatusView(
             show: model.database.show,
-            status: model.statusTopRight,
+            workoutDeviceStatus: status.workoutDeviceStatus,
+            color: workoutDeviceColor(),
             textPlacement: textPlacement
         )
         FixedHorizonStatusView(
             model: model,
             show: model.database.show,
-            status: model.statusTopRight,
+            fixedHorizonStatus: status.fixedHorizonStatus,
             textPlacement: textPlacement
         )
         BlackSharkCoolerDeviceStatusView(
             show: model.database.show,
-            status: model.statusTopRight,
+            deviceState: status.blackSharkCoolerDeviceState,
+            phoneTemp: status.blackSharkCoolerPhoneTemp,
+            exhaustTemp: status.blackSharkCoolerExhaustTemp,
             textPlacement: textPlacement
         )
         AutoSceneSwitcherStatusView(
@@ -695,6 +685,42 @@ private struct RightOverlayBottomVerticalView: View {
     @ObservedObject var streamOverlay: StreamOverlay
     @ObservedObject var zoom: Zoom
     let width: CGFloat
+    let verticalZoom: Bool
+
+    private func showZoomPresets() -> Bool {
+        show.zoomPresets && zoom.hasZoom
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        StreamOverlayRightFaceView(model: model, face: database.face)
+        if streamOverlay.showingPixellate {
+            StreamOverlayRightPixellateView(model: model, database: database)
+        }
+        if streamOverlay.showingWhirlpool {
+            StreamOverlayRightWhirlpoolView(model: model, database: database)
+        }
+        if streamOverlay.showingPinch {
+            StreamOverlayRightPinchView(model: model, database: database)
+        }
+        if streamOverlay.showingCamera {
+            StreamOverlayRightCameraSettingsControlView(model: model,
+                                                        camera: model.camera,
+                                                        show: model.camera.show)
+        }
+        if streamOverlay.isTorchOn, !streamOverlay.isFrontCameraSelected {
+            StreamOverlayRightTorchView(model: model, database: database)
+        }
+        if show.zoomSlider, zoom.hasZoom {
+            StreamOverlayRightZoomSliderView(model: model)
+        }
+    }
+
+    private var scenes: some View {
+        StreamOverlayRightSceneVSelectorView(database: database,
+                                             sceneSelector: model.sceneSelector,
+                                             width: width)
+    }
 
     var body: some View {
         HStack(alignment: .bottom) {
@@ -702,39 +728,29 @@ private struct RightOverlayBottomVerticalView: View {
             if streamOverlay.showMediaPlayerControls {
                 StreamOverlayRightMediaPlayerControlsView(model: model, mediaPlayer: model
                     .mediaPlayerPlayer)
+                scenes
+            } else if !verticalZoom, showZoomPresets() {
+                HStack(alignment: .bottom, spacing: 0) {
+                    VStack(alignment: .trailing) {
+                        controls
+                        StreamOverlayRightZoomPresetSelctorView(model: model,
+                                                                zoom: zoom,
+                                                                width: width)
+                    }
+                    .padding(.trailing)
+                    scenes
+                }
             } else {
                 VStack(alignment: .trailing) {
-                    StreamOverlayRightFaceView(model: model, face: database.face)
-                    if streamOverlay.showingPixellate {
-                        StreamOverlayRightPixellateView(model: model, database: database)
-                    }
-                    if streamOverlay.showingWhirlpool {
-                        StreamOverlayRightWhirlpoolView(model: model, database: database)
-                    }
-                    if streamOverlay.showingPinch {
-                        StreamOverlayRightPinchView(model: model, database: database)
-                    }
-                    if streamOverlay.showingCamera {
-                        StreamOverlayRightCameraSettingsControlView(model: model,
-                                                                    camera: model.camera,
-                                                                    show: model.camera.show)
-                    }
-                    if streamOverlay.isTorchOn, !streamOverlay.isFrontCameraSelected {
-                        StreamOverlayRightTorchView(model: model, database: database)
-                    }
-                    if show.zoomSlider, zoom.hasZoom {
-                        StreamOverlayRightZoomSliderView(model: model)
-                    }
+                    controls
                 }
-                if show.zoomPresets, zoom.hasZoom {
+                if verticalZoom, showZoomPresets() {
                     StreamOverlayRightZoomPresetVSelctorView(model: model,
                                                              zoom: zoom,
                                                              width: width)
                 }
+                scenes
             }
-            StreamOverlayRightSceneVSelectorView(database: database,
-                                                 sceneSelector: model.sceneSelector,
-                                                 width: width)
         }
     }
 }
@@ -746,41 +762,79 @@ private struct RightOverlayBottomHorizontalView: View {
     @ObservedObject var streamOverlay: StreamOverlay
     @ObservedObject var zoom: Zoom
     let width: CGFloat
+    let zoomAndScenesOnOneRow: Bool
+    let verticalZoom: Bool
+
+    private func showZoomPresets() -> Bool {
+        show.zoomPresets && zoom.hasZoom
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        StreamOverlayRightFaceView(model: model, face: database.face)
+        if streamOverlay.showingPixellate {
+            StreamOverlayRightPixellateView(model: model, database: database)
+        }
+        if streamOverlay.showingWhirlpool {
+            StreamOverlayRightWhirlpoolView(model: model, database: database)
+        }
+        if streamOverlay.showingPinch {
+            StreamOverlayRightPinchView(model: model, database: database)
+        }
+        if streamOverlay.showingCamera {
+            StreamOverlayRightCameraSettingsControlView(model: model,
+                                                        camera: model.camera,
+                                                        show: model.camera.show)
+        }
+        if streamOverlay.isTorchOn, !streamOverlay.isFrontCameraSelected {
+            StreamOverlayRightTorchView(model: model, database: database)
+        }
+        if show.zoomSlider, zoom.hasZoom {
+            StreamOverlayRightZoomSliderView(model: model)
+        }
+    }
 
     var body: some View {
         if streamOverlay.showMediaPlayerControls {
             StreamOverlayRightMediaPlayerControlsView(model: model, mediaPlayer: model.mediaPlayerPlayer)
+        } else if verticalZoom, showZoomPresets() {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .trailing, spacing: 1) {
+                    controls
+                }
+                .padding(.bottom, 11)
+                StreamOverlayRightZoomPresetVSelctorView(model: model,
+                                                         zoom: zoom,
+                                                         width: width)
+                    .padding(.bottom)
+            }
         } else {
-            StreamOverlayRightFaceView(model: model, face: database.face)
-            if streamOverlay.showingPixellate {
-                StreamOverlayRightPixellateView(model: model, database: database)
-            }
-            if streamOverlay.showingWhirlpool {
-                StreamOverlayRightWhirlpoolView(model: model, database: database)
-            }
-            if streamOverlay.showingPinch {
-                StreamOverlayRightPinchView(model: model, database: database)
-            }
-            if streamOverlay.showingCamera {
-                StreamOverlayRightCameraSettingsControlView(model: model,
-                                                            camera: model.camera,
-                                                            show: model.camera.show)
-            }
-            if streamOverlay.isTorchOn, !streamOverlay.isFrontCameraSelected {
-                StreamOverlayRightTorchView(model: model, database: database)
-            }
-            if show.zoomSlider, zoom.hasZoom {
-                StreamOverlayRightZoomSliderView(model: model)
-            }
-            if show.zoomPresets, zoom.hasZoom {
+            controls
+            if !zoomAndScenesOnOneRow, showZoomPresets() {
                 StreamOverlayRightZoomPresetSelctorView(model: model,
                                                         zoom: zoom,
                                                         width: width)
+                    .padding(.bottom, 5)
             }
         }
-        StreamOverlayRightSceneSelectorView(database: database,
-                                            sceneSelector: model.sceneSelector,
-                                            width: width)
+        if zoomAndScenesOnOneRow {
+            HStack(alignment: .bottom) {
+                if !streamOverlay.showMediaPlayerControls, showZoomPresets() {
+                    StreamOverlayRightZoomPresetSelctorView(model: model,
+                                                            zoom: zoom,
+                                                            width: width / 2)
+                        .padding(.leading, UIDevice.current.userInterfaceIdiom == .pad ? 15 : 0)
+                }
+                Spacer()
+                StreamOverlayRightSceneSelectorView(database: database,
+                                                    sceneSelector: model.sceneSelector,
+                                                    width: width / 2)
+            }
+        } else {
+            StreamOverlayRightSceneSelectorView(database: database,
+                                                sceneSelector: model.sceneSelector,
+                                                width: width)
+        }
     }
 }
 
@@ -790,7 +844,24 @@ struct RightOverlayBottomView: View {
     @ObservedObject var show: SettingsShow
     @ObservedObject var streamOverlay: StreamOverlay
     @ObservedObject var zoom: Zoom
+    @ObservedObject var orientation: Orientation
     let width: CGFloat
+
+    private func layout() -> SettingsZoomAndSceneButtonsLayout {
+        orientation.isPortrait ? .stacked : database.zoomAndSceneButtonsLayout
+    }
+
+    private func verticalScenes() -> Bool {
+        [.verticalScenes, .vertical].contains(layout())
+    }
+
+    private func verticalZoom() -> Bool {
+        [.verticalZoom, .vertical].contains(layout())
+    }
+
+    private func zoomAndScenesOnOneRow() -> Bool {
+        layout() == .oneRow
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 1) {
@@ -810,6 +881,7 @@ struct RightOverlayBottomView: View {
                         StreamOverlayRightZoomPresetSelctorView(model: model,
                                                                 zoom: zoom,
                                                                 width: width)
+                            .padding(.bottom, 5)
                     }
                     StreamOverlayRightSceneSelectorView(database: database,
                                                         sceneSelector: model.sceneSelector,
@@ -819,23 +891,33 @@ struct RightOverlayBottomView: View {
                                                        orientation: model.orientation,
                                                        videoPreview: model.videoPreview)
                 } else {
-                    if database.verticalButtons {
+                    if verticalScenes() {
                         RightOverlayBottomVerticalView(model: model,
                                                        database: database,
                                                        show: show,
                                                        streamOverlay: streamOverlay,
                                                        zoom: zoom,
-                                                       width: width)
+                                                       width: width,
+                                                       verticalZoom: verticalZoom())
                     } else {
                         RightOverlayBottomHorizontalView(model: model,
                                                          database: database,
                                                          show: show,
                                                          streamOverlay: streamOverlay,
                                                          zoom: zoom,
-                                                         width: width)
+                                                         width: width,
+                                                         zoomAndScenesOnOneRow: zoomAndScenesOnOneRow(),
+                                                         verticalZoom: verticalZoom())
                     }
                 }
             }
         }
+        .frame(
+            minWidth: 0,
+            maxWidth: .infinity,
+            minHeight: 0,
+            maxHeight: .infinity,
+            alignment: .bottomTrailing
+        )
     }
 }

@@ -11,8 +11,7 @@ private struct StreamButtonText: View {
             .foregroundStyle(.white)
             .frame(minWidth: 60)
             .padding(5)
-            .background(database.streamButtonColorColor)
-            .cornerRadius(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(database.streamButtonColorColor))
     }
 }
 

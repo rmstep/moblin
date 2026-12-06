@@ -1,20 +1,12 @@
-import AVFoundation
 import SwiftUI
 
 private struct WidgetView: View {
     let model: Model
-    @ObservedObject var database: Database
     @ObservedObject var widget: SettingsWidget
-    @ObservedObject var sceneWidget: SettingsSceneWidget
 
     var body: some View {
         NavigationLink {
-            SceneWidgetSettingsView(
-                model: model,
-                database: database,
-                sceneWidget: sceneWidget,
-                widget: widget
-            )
+            WidgetSettingsView(model: model, database: model.database, widget: widget)
         } label: {
             Toggle(isOn: $widget.enabled) {
                 IconAndTextView(
@@ -28,26 +20,7 @@ private struct WidgetView: View {
                 model.sceneUpdated(attachCamera: model.isCaptureDeviceWidget(widget: widget))
             }
         }
-        switch widget.type {
-        case .text:
-            WidgetTextQuickButtonControlsView(model: model,
-                                              widget: widget,
-                                              text: widget.text)
-        case .wheelOfLuck:
-            WidgetWheelOfLuckQuickButtonControlsView(model: model, widget: widget)
-        case .bingoCard:
-            WidgetBingoCardQuickButtonControlsView(bingoCard: widget.bingoCard) {
-                model.getBingoCardEffect(id: widget.id)?.setSettings(settings: widget.bingoCard)
-            }
-        case .scoreboard:
-            WidgetScoreboardQuickButtonControlsView(model: model,
-                                                    widget: widget,
-                                                    scoreboard: widget.scoreboard)
-        case .pomodoroTimer:
-            WidgetPomodoroTimerQuickButtonControlsView(pomodoroTimer: widget.pomodoroTimer)
-        default:
-            EmptyView()
-        }
+        WidgetQuickButtonControlsView(model: model, widget: widget)
     }
 }
 
@@ -56,19 +29,18 @@ struct QuickButtonSceneWidgetsView: View {
     @ObservedObject var sceneSelector: SceneSelector
 
     var body: some View {
+        let widgets = model.sceneWidgetsInSelectedScene()
         Form {
             Section {
-                List {
-                    ForEach(model.widgetsInCurrentScene(onlyEnabled: false)) { widget in
-                        WidgetView(model: model,
-                                   database: model.database,
-                                   widget: widget.widget,
-                                   sceneWidget: widget.sceneWidget)
+                if widgets.isEmpty {
+                    Text("No widgets in this scene")
+                } else {
+                    List {
+                        ForEach(widgets) {
+                            WidgetView(model: model, widget: $0.widget)
+                        }
                     }
                 }
-            }
-            ShortcutSectionView {
-                ScenesShortcutView(database: model.database)
             }
         }
         .navigationTitle("Scene widgets")

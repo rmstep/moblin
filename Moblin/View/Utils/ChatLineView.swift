@@ -114,9 +114,11 @@ private func makeFont(content: ChatLineContent, style: ChatLineTextStyle) -> UIF
 }
 
 @MainActor
-private func makeLayout(content: ChatLineContent, availableWidth: CGFloat) -> ChatLineLayout {
-    let player = EmotesPlayer.shared
-    let sizesVersion = player.sizesVersion
+private func makeLayout(content: ChatLineContent,
+                        availableWidth: CGFloat,
+                        sizesVersion: Int,
+                        imageSize: (ChatImageSource) -> CGSize?) -> ChatLineLayout
+{
     let baseFont = makeBaseFont(content: content)
     let fontAscent = baseFont.ascender
     let fontDescent = -baseFont.descender
@@ -143,7 +145,7 @@ private func makeLayout(content: ChatLineContent, availableWidth: CGFloat) -> Ch
         case let .image(image):
             var contentWidth: CGFloat = 0
             var contentHeight: CGFloat = 0
-            if let size = player.size(source: image.source), size.width > 0, size.height > 0 {
+            if let size = imageSize(image.source), size.width > 0, size.height > 0 {
                 if let height = image.height {
                     contentHeight = max(height - 2 * image.verticalPadding, 0)
                     contentWidth = contentHeight * size.width / size.height
@@ -237,13 +239,19 @@ private func makeLayout(content: ChatLineContent, availableWidth: CGFloat) -> Ch
 
 class ChatLineUiView: UIView {
     var onImageLoaded: (() -> Void)?
+    var onImageSizeLoaded: (() -> Void)?
+    var onImageFrame: (() -> Void)?
+    private let imageScale: CGFloat?
+    private var sizesVersion = 0
+    private var pendingSizeSources: Set<ChatImageSource> = []
     private var content: ChatLineContent?
     private var layouts: [ChatLineLayout] = []
     private var currentLayout: ChatLineLayout?
     private var measuredWidth: CGFloat?
     private var imageViews: [EmoteUiView] = []
 
-    init() {
+    init(imageScale: CGFloat? = nil) {
+        self.imageScale = imageScale
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isOpaque = false
@@ -265,7 +273,7 @@ class ChatLineUiView: UIView {
         layouts = []
         currentLayout = nil
         setNeedsLayout()
-        setNeedsDisplay()
+        layer.setNeedsDisplay()
     }
 
     func size(availableWidth: CGFloat) -> CGSize {
@@ -311,17 +319,35 @@ class ChatLineUiView: UIView {
             return nil
         }
         if let layout = layouts.first(where: { $0.availableWidth == availableWidth }) {
-            if !layout.hasUnknownImageSize || layout.sizesVersion == EmotesPlayer.shared.sizesVersion {
+            if !layout.hasUnknownImageSize || layout.sizesVersion == sizesVersion {
                 return layout
             }
             layouts.removeAll(where: { $0.availableWidth == availableWidth })
         }
-        let layout = makeLayout(content: content, availableWidth: availableWidth)
+        let layout = makeLayout(content: content,
+                                availableWidth: availableWidth,
+                                sizesVersion: sizesVersion,
+                                imageSize: imageSize)
         layouts.append(layout)
         if layouts.count > 3 {
             layouts.removeFirst()
         }
         return layout
+    }
+
+    private func imageSize(source: ChatImageSource) -> CGSize? {
+        let size = EmotesPlayer.shared.size(source: source) { [weak self] in
+            guard let self, pendingSizeSources.remove(source) != nil else {
+                return
+            }
+            sizesVersion += 1
+            setNeedsLayout()
+            onImageSizeLoaded?()
+        }
+        if size == nil {
+            pendingSizeSources.insert(source)
+        }
+        return size
     }
 
     private func availableWidthForBounds() -> CGFloat {
@@ -340,14 +366,18 @@ class ChatLineUiView: UIView {
             || currentLayout?.size != layout.size
             || currentLayout?.availableWidth != layout.availableWidth
         {
-            setNeedsDisplay()
+            layer.setNeedsDisplay()
         }
         currentLayout = layout
         let images = layout.images
         while imageViews.count < images.count {
             let imageView = EmoteUiView()
+            imageView.imageScale = imageScale
             imageView.onLoaded = { [weak self] in
                 self?.onImageLoaded?()
+            }
+            imageView.onFrame = { [weak self] in
+                self?.onImageFrame?()
             }
             addSubview(imageView)
             imageViews.append(imageView)
@@ -358,9 +388,14 @@ class ChatLineUiView: UIView {
             imageView.removeFromSuperview()
         }
         let borderWidth = content.borderColor != nil ? content.borderWidth : 0
+        let scale = pixelScale()
         for (index, image) in images.enumerated() {
             let imageView = imageViews[index]
-            imageView.frame = layout.imageFrames[index].insetBy(dx: -borderWidth, dy: -borderWidth)
+            let frame = layout.imageFrames[index].insetBy(dx: -borderWidth, dy: -borderWidth)
+            imageView.frame = CGRect(x: (frame.minX * scale).rounded() / scale,
+                                     y: (frame.minY * scale).rounded() / scale,
+                                     width: (frame.width * scale).rounded() / scale,
+                                     height: (frame.height * scale).rounded() / scale)
             imageView.alpha = image.opacity
             imageView.setEmote(
                 source: image.source,
@@ -371,10 +406,34 @@ class ChatLineUiView: UIView {
         }
     }
 
-    override func draw(_: CGRect) {
-        guard let content, let layout = currentLayout, let context = UIGraphicsGetCurrentContext() else {
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        layer.setNeedsDisplay()
+    }
+
+    override func display(_ layer: CALayer) {
+        guard let content, let layout = currentLayout, bounds.width > 0, bounds.height > 0 else {
+            layer.contents = nil
             return
         }
+        layer.contents = makeTextImage(content: content, layout: layout)
+    }
+
+    private func pixelScale() -> CGFloat {
+        imageScale ?? (traitCollection.displayScale > 0 ? traitCollection.displayScale : 1)
+    }
+
+    private func makeTextImage(content: ChatLineContent, layout: ChatLineLayout) -> CGImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = pixelScale()
+        format.opaque = false
+        format.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: bounds.size, format: format).image { context in
+            draw(content: content, layout: layout, context: context.cgContext)
+        }.cgImage
+    }
+
+    private func draw(content: ChatLineContent, layout: ChatLineLayout, context: CGContext) {
         if let backgroundColor = content.backgroundColor {
             context.setFillColor(backgroundColor.cgColor)
             context.addPath(UIBezierPath(roundedRect: bounds, cornerRadius: 5).cgPath)
@@ -424,10 +483,14 @@ class ChatLineUiView: UIView {
     }
 }
 
+private final class ChatLineImageSizes: ObservableObject {
+    @Published var version = 0
+}
+
 struct ChatLineView: UIViewRepresentable {
     let content: ChatLineContent
     let onTap: ((URL?) -> Void)?
-    @ObservedObject private var player = EmotesPlayer.shared
+    @StateObject private var imageSizes = ChatLineImageSizes()
 
     init(content: ChatLineContent, onTap: ((URL?) -> Void)? = nil) {
         self.content = content
@@ -456,6 +519,9 @@ struct ChatLineView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ChatLineUiView {
         let view = ChatLineUiView()
+        view.onImageSizeLoaded = { [weak imageSizes] in
+            imageSizes?.version += 1
+        }
         updateTap(view, context: context)
         view.setContent(content)
         return view

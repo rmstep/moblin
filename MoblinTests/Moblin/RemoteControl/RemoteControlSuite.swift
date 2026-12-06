@@ -3,11 +3,134 @@ import Foundation
 import Testing
 import WeatherKit
 
+private let streamId = "3F2B8C1E-5A4D-4E7F-9B6A-1C2D3E4F5A6B"
+
 struct RemoteControlSuite {
+    private func decode(_ json: String) throws -> RemoteControlRequest {
+        try JSONDecoder().decode(RemoteControlRequest.self, from: Data(json.utf8))
+    }
+
+    @Test
+    func moblinCloudStreamRequestsDecode() throws {
+        guard case let .getStream(id: id, secrets: secrets) = try decode(
+            #"{"getStream":{"id":"\#(streamId)","secrets":false}}"#
+        ) else {
+            Issue.record("Not getStream")
+            return
+        }
+        #expect(id.uuidString == streamId && !secrets)
+        guard case let .updateStream(stream: stream, secrets: secrets) = try decode(
+            #"{"updateStream":{"stream":{"id":"\#(streamId)","name":"Kick"},"secrets":true}}"#
+        ) else {
+            Issue.record("Not updateStream")
+            return
+        }
+        #expect(stream.id.uuidString == streamId && stream.name == "Kick" && secrets)
+        guard case .createStream(stream: _, secrets: false) = try decode(
+            #"{"createStream":{"stream":{"id":"\#(streamId)"},"secrets":false}}"#
+        ) else {
+            Issue.record("Not createStream")
+            return
+        }
+        guard case .deleteStream = try decode(#"{"deleteStream":{"id":"\#(streamId)"}}"#) else {
+            Issue.record("Not deleteStream")
+            return
+        }
+        guard case .getWidgets(secrets: false) = try decode(#"{"getWidgets":{"secrets":false}}"#) else {
+            Issue.record("Not getWidgets")
+            return
+        }
+    }
+
+    @Test(arguments: [
+        #"{"getStream":{"id":"3F2B8C1E-5A4D-4E7F-9B6A-1C2D3E4F5A6B"}}"#,
+        #"{"updateStream":{"stream":{"id":"3F2B8C1E-5A4D-4E7F-9B6A-1C2D3E4F5A6B"}}}"#,
+        #"{"getWidgets":{}}"#,
+    ])
+    func requestsWithoutTheSecretsFlagAreRefused(json: String) {
+        #expect(throws: (any Error).self) {
+            try decode(json)
+        }
+    }
+
+    @Test
+    func settingsNameTheCurrentStream() throws {
+        let settings = RemoteControlSettings(
+            streams: [],
+            currentStreamId: UUID(uuidString: streamId),
+            scenes: [],
+            autoSceneSwitchers: nil,
+            bitratePresets: [],
+            mics: [],
+            srt: .init(connectionPrioritiesEnabled: false, connectionPriorities: [])
+        )
+        let json = try #require(try String(bytes: JSONEncoder().encode(settings), encoding: .utf8))
+        #expect(json.contains(#""currentStreamId":"\#(streamId)""#))
+    }
+
     private func encode(_ request: RemoteControlRequest) throws -> String? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try String(bytes: encoder.encode(request), encoding: .utf8)
+    }
+
+    @Test(arguments: [
+        (RemoteControlZoomCamera(position: .front, minX: 1, maxX: 2), ["1x", "2x"]),
+        (RemoteControlZoomCamera(position: .front, minX: 1, maxX: 1.5), ["1x"]),
+        (RemoteControlZoomCamera(position: .back, minX: 0.5, maxX: 15), ["0.5x", "1x", "5x"]),
+        (RemoteControlZoomCamera(position: .back, minX: 1, maxX: 15), ["1x", "5x"]),
+        (RemoteControlZoomCamera(position: .back, minX: 1, maxX: 4.9), ["1x"]),
+        (RemoteControlZoomCamera(position: .other, minX: 0.5, maxX: 15), []),
+    ])
+    func activeZoomPresets(camera: RemoteControlZoomCamera, names: [String]) {
+        let zoomPresets = RemoteControlSettingsZoomPresets(
+            front: [
+                RemoteControlZoomPreset(id: UUID(), name: "1x", x: 1),
+                RemoteControlZoomPreset(id: UUID(), name: "2x", x: 2),
+            ],
+            back: [
+                RemoteControlZoomPreset(id: UUID(), name: "0.5x", x: 0.5),
+                RemoteControlZoomPreset(id: UUID(), name: "1x", x: 1),
+                RemoteControlZoomPreset(id: UUID(), name: "5x", x: 5),
+            ]
+        )
+        #expect(zoomPresets.active(camera: camera).map(\.name) == names)
+    }
+
+    @Test
+    func stateChangesOnlyContainChangedFields() {
+        var sent = RemoteControlState(zoom: 0.5, torchOn: false)
+        #expect(sent.applyChanges(from: .init(zoom: 0.5, torchOn: true)) == .init(torchOn: true))
+        #expect(sent == .init(zoom: 0.5, torchOn: true))
+    }
+
+    @Test
+    func stateChangesAreNilWhenNothingChanged() {
+        var sent = RemoteControlState(zoomPreset: UUID(uuidString: "7E3854FA-A449-4C72-B2BF-C2246541CCE8"),
+                                      zoomCamera: .init(position: .back, minX: 0.5, maxX: 15))
+        #expect(sent.applyChanges(from: sent) == nil)
+    }
+
+    @Test
+    func stateChangesKeepFieldsMissingInUpdate() {
+        var sent = RemoteControlState(torchOn: false)
+        #expect(sent.applyChanges(from: .init(streaming: false)) == .init(streaming: false))
+        #expect(sent == .init(streaming: false, torchOn: false))
+    }
+
+    @Test
+    func stateChangesOnlyContainChangedFilters() {
+        var sent = RemoteControlState(filters: [.movie: true])
+        #expect(sent.applyChanges(from: .init(filters: [.movie: true, .sepia: true])) == .init(filters: [
+            .sepia: true,
+        ]))
+        #expect(sent == .init(filters: [.movie: true, .sepia: true]))
+    }
+
+    @Test
+    func stateChangesAreNilWhenNoFilterChanged() {
+        var sent = RemoteControlState(filters: [.movie: true, .sepia: false])
+        #expect(sent.applyChanges(from: .init(filters: [.sepia: false])) == nil)
     }
 
     @Test
@@ -19,8 +142,65 @@ struct RemoteControlSuite {
     }
 
     @Test
+    func tallyRequests() throws {
+        #expect(try encode(.showTally(
+            message: "On air",
+            background: RgbColor(red: 255, green: 0, blue: 0),
+            foreground: .white
+        )) == """
+        {"showTally":{"background":{"blue":0,"green":0,"red":255},\
+        "foreground":{"blue":255,"green":255,"red":255},"message":"On air"}}
+        """)
+        #expect(try encode(.hideTally) == #"{"hideTally":{}}"#)
+        let request = try JSONDecoder().decode(
+            RemoteControlRequest.self,
+            from: Data("""
+            {"showTally":{"message":"Hi","background":{"red":1,"green":2,"blue":3},
+            "foreground":{"red":4,"green":5,"blue":6}}}
+            """.utf8)
+        )
+        guard case let .showTally(message: message, background: background, foreground: foreground) = request
+        else {
+            Issue.record("not a tally")
+            return
+        }
+        #expect(background == RgbColor(red: 1, green: 2, blue: 3))
+        #expect(foreground == RgbColor(red: 4, green: 5, blue: 6))
+        #expect(message == "Hi")
+    }
+
+    @Test
+    @MainActor
+    func tallyShowAndHide() {
+        let tally = Tally()
+        #expect(tally.state == nil)
+        tally.show(message: "Preview", background: .white, foreground: .black)
+        #expect(tally.state?.background == .white)
+        #expect(tally.state?.foreground == .black)
+        #expect(tally.state?.message == "Preview")
+        tally.show(message: "Program", background: .black, foreground: .white)
+        #expect(tally.state?.background == .black)
+        #expect(tally.state?.foreground == .white)
+        #expect(tally.state?.message == "Program")
+        tally.hide()
+        #expect(tally.state == nil)
+    }
+
+    @Test
     func sendMessageRequest() throws {
-        #expect(try encode(.sendMessage(text: "Hello")) == #"{"sendMessage":{"text":"Hello"}}"#)
+        #expect(try encode(.sendMessage(name: nil, text: "Hello")) == #"{"sendMessage":{"text":"Hello"}}"#)
+        #expect(try encode(.sendMessage(name: "Erik", text: "Hello")) ==
+            #"{"sendMessage":{"name":"Erik","text":"Hello"}}"#)
+        let request = try JSONDecoder().decode(
+            RemoteControlRequest.self,
+            from: Data(#"{"sendMessage":{"text":"Hello"}}"#.utf8)
+        )
+        guard case let .sendMessage(name: name, text: text) = request else {
+            Issue.record("not a message")
+            return
+        }
+        #expect(name == nil)
+        #expect(text == "Hello")
     }
 
     @Test
@@ -388,5 +568,27 @@ struct RemoteControlSuite {
                   latestSubscriber: "Subscriber",
                   latestFollower: "Follower",
                   systemMonitor: "12% 300 MB")
+    }
+
+    @Test
+    func sceneWidgetWithoutSceneOverRemoteControl() throws {
+        let data = try JSONEncoder().encode(RemoteControlRemoteSceneSettingsWidgetTypeScene(
+            scene: SettingsWidgetScene()
+        ))
+        #expect(String(bytes: data, encoding: .utf8) ==
+            #"{"sceneId":"00000000-0000-0000-0000-000000000000"}"#)
+        let decoded = try JSONDecoder().decode(
+            RemoteControlRemoteSceneSettingsWidgetTypeScene.self,
+            from: data
+        )
+        #expect(decoded.toSettings().sceneId == nil)
+    }
+
+    @Test
+    func sceneWidgetWithSceneOverRemoteControl() {
+        let scene = SettingsWidgetScene()
+        scene.sceneId = UUID()
+        let wire = RemoteControlRemoteSceneSettingsWidgetTypeScene(scene: scene)
+        #expect(wire.toSettings().sceneId == scene.sceneId)
     }
 }

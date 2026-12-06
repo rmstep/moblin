@@ -95,11 +95,19 @@ class VideoEffect: NSObject, @unchecked Sendable {
                                       _ backgroundImageExtent: CGRect,
                                       _ info: VideoEffectInfo) -> CIImage
     {
-        let resizedImage = applyEarlyEffects(image, info)
-            .resizeMirror(sceneWidget.layout, backgroundImageExtent.size, mirror)
-        return applyEffects(resizedImage, info)
-            .move(sceneWidget.layout, backgroundImageExtent.size)
-            .cropped(to: backgroundImageExtent)
+        let image = applyEarlyEffects(image, info).cropped(sceneWidget.layout.crop, mirror)
+        var shape = WidgetShape(contentRegion: image.extent)
+        for effect in effects {
+            effect.modifyWidgetShape(&shape)
+        }
+        shape.contentRegion = image.extent
+        let placement = shape.placement(sceneWidget.layout, backgroundImageExtent.size)
+        return shape.bordered(
+            applyEffects(image.resized(to: placement.rect.size, mirror: mirror), info),
+            placement
+        )
+        .placed(in: placement.rect, backgroundImageExtent.size)
+        .cropped(to: backgroundImageExtent)
     }
 
     func applyEffectsResizeMirrorMoveMetalPetal(_ image: MTIImage,
@@ -110,6 +118,7 @@ class VideoEffect: NSObject, @unchecked Sendable {
                                                 _ widgetShape: WidgetShape? = nil) -> MTIImage
     {
         var shape = widgetShape ?? WidgetShape(contentRegion: image.extent)
+        shape.crop(sceneWidget.layout.crop, mirror)
         let image = applyEffectsMetalPetal(image, info)
         for effect in effects {
             effect.modifyWidgetShape(&shape)

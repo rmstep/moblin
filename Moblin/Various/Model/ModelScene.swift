@@ -7,12 +7,18 @@ class CreateWidgetWizard: ObservableObject {
     @Published var name: String = ""
     @Published var type: SettingsWidgetType = .text
     var widget: SettingsWidget = .init(name: "")
+    var sceneId: UUID?
 
-    func reset() {
+    func reset(scene: SettingsScene? = nil) {
         name = ""
+        sceneId = scene?.id
         type = .text
         widget = .init(name: "")
         widget.text.formatString = ""
+        if !bestFrontCameraId.isEmpty {
+            widget.vTuber.videoSource.cameraPosition = .front
+            widget.pngTuber.videoSource.cameraPosition = .front
+        }
         let yes = SettingsWidgetWheelOfLuckOption()
         yes.text = String(localized: "Yes")
         let no = SettingsWidgetWheelOfLuckOption()
@@ -27,18 +33,44 @@ class CreateWidgetWizard: ObservableObject {
     }
 }
 
-struct WidgetInScene: Identifiable {
-    var id: UUID {
-        widget.id
-    }
+@MainActor
+class CreateSceneWizard: ObservableObject {
+    @Published var name: String = ""
+    @Published var widgetIds: Set<UUID> = []
+    var scene: SettingsScene = .init(name: "")
 
-    let widget: SettingsWidget
-    let sceneWidget: SettingsSceneWidget
+    func reset() {
+        name = ""
+        widgetIds = []
+        scene = .init(name: "")
+    }
 }
 
 let defaultScoreboardSize = 18.52
 
 extension Model {
+    func widgetWizardCreate(type: SettingsWidgetType,
+                            name: String,
+                            widget: SettingsWidget,
+                            scenes: [SettingsScene])
+    {
+        widget.type = type
+        widget.name = if name.isEmpty {
+            makeUniqueName(name: SettingsWidget.baseName, existingNames: database.widgets)
+        } else {
+            name
+        }
+        database.widgets.append(widget)
+        fixAlertMedias()
+        resetSelectedScene(changeScene: false, attachCamera: false)
+        for scene in scenes {
+            appendWidgetToScene(scene: scene, widget: widget)
+        }
+        if widget.type == .text {
+            textWidgetTextChanged(widget: widget)
+        }
+    }
+
     func getTextEffects(id: UUID) -> [TextEffect] {
         var effects: [TextEffect] = []
         if let effect = textEffects[id] {
@@ -145,6 +177,41 @@ extension Model {
         getWidgetVideoEffect(widget, effect)
     }
 
+    func shapeEffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        getWidgetShapeEffect(widget, effect)?.setSettings(settings: effect.shape.toSettings())
+        updateCameraPreviewWidgets()
+    }
+
+    func anamorphicLensEffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        getWidgetAnamorphicLensEffect(widget, effect)?.setSettings(settings: effect.anamorphicLens.clone())
+    }
+
+    func dewarp360EffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        getWidgetDewarp360Effect(widget, effect)?.setSettings(settings: effect.dewarp360.toSettings())
+    }
+
+    func lutEffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        let lut = getLogLutById(id: effect.lut.lut)
+        getWidgetLutEffect(widget, effect)?.setLut(lut: lut, imageStorage: imageStorage) {
+            self.makeErrorToast(title: $0, subTitle: $1)
+        }
+    }
+
+    func opacityEffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        getWidgetOpacityEffect(widget, effect)?.setOpacity(opacity: effect.opacity.opacity)
+    }
+
+    func maskEffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        getWidgetMaskEffect(widget, effect)?.setSettings(settings: effect.mask.toEffectSettings())
+    }
+
+    func removeBackgroundEffectSettingsChanged(widget: SettingsWidget, effect: SettingsVideoEffect) {
+        getWidgetRemoveBackgroundEffect(widget, effect)?.setColorRange(
+            from: effect.removeBackground.from,
+            to: effect.removeBackground.to
+        )
+    }
+
     private func getEffectWithPossibleEffects(id: UUID) -> VideoEffect? {
         getVideoSourceEffect(id: id)
             ?? getImageEffect(id: id)
@@ -237,31 +304,96 @@ extension Model {
         sceneUpdated()
     }
 
+    func sceneUpdatedThrottled() {
+        if sceneUpdateThrottled {
+            throttledSceneUpdatePending = true
+        } else {
+            throttledSceneUpdate()
+        }
+    }
+
+    private func throttledSceneUpdate() {
+        sceneUpdateThrottled = true
+        throttledSceneUpdatePending = false
+        sceneUpdated()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) {
+            if self.throttledSceneUpdatePending {
+                self.throttledSceneUpdate()
+            } else {
+                self.sceneUpdateThrottled = false
+            }
+        }
+    }
+
     func sceneUpdated(attachCamera: Bool = false, updateRemoteScene: Bool = true) {
         guard let scene = getSelectedScene() else {
             sceneUpdatedOff()
+            startTextVariableManagers()
+            updateWidgetOutlines()
             return
         }
         for browserEffect in browserEffects.values {
             browserEffect.stop()
         }
-        sceneUpdatedOn(scene: scene, attachCamera: attachCamera)
-        startWeatherManager()
-        startGeographyManager()
-        startGForceManager()
+        let resolver = makeSceneResolver()
+        sceneUpdatedOn(scene: scene, resolver: resolver, attachCamera: attachCamera)
+        startTextVariableManagers(resolver: resolver)
         if updateRemoteScene {
             remoteSceneSettingsUpdated()
         }
         updateStatusCameraText()
-        updateSpeechToText()
+        updateSpeechToText(drawnWidgets: resolver.resolve(scene, includeRemote: true).localDrawnWidgets()
+            .map(\.widget))
+        updateWidgetOutlines(resolver: resolver)
     }
 
     func getSceneName(id: UUID?) -> String? {
-        database.scenes.first { $0.id == id }?.name
+        guard let id else {
+            return nil
+        }
+        return database.findScene(id: id)?.name
     }
 
     func getWidgetName(id: UUID?) -> String? {
-        database.widgets.first { $0.id == id }?.name
+        guard let id else {
+            return nil
+        }
+        return database.findWidget(id: id)?.name
+    }
+
+    func createScene() -> SettingsScene {
+        let scene = createSceneWizard.scene
+        scene.name = if createSceneWizard.name.isEmpty {
+            makeUniqueName(name: SettingsScene.baseName, existingNames: database.scenes)
+        } else {
+            createSceneWizard.name
+        }
+        database.scenes.append(scene)
+        for widget in database.widgets where createSceneWizard.widgetIds.contains(widget.id) {
+            appendWidgetToScene(scene: scene, widget: widget)
+        }
+        return scene
+    }
+
+    func deleteScene(scene: SettingsScene) {
+        let deletedSelectedScene = getSelectedScene() === scene
+        database.scenes.removeAll { $0 === scene }
+        for widget in database.widgets where widget.scene.sceneId == scene.id {
+            widget.scene.sceneId = nil
+        }
+        if sceneEditor.sceneId == scene.id {
+            sceneEditor.sceneId = nil
+        }
+        if deletedSelectedScene {
+            resetSelectedScene()
+        }
+        updateWidgetOutlines()
+    }
+
+    func deleteWidget(widget: SettingsWidget) {
+        database.widgets.removeAll(where: { $0 === widget })
+        removeDeadWidgetsFromScenes()
+        resetSelectedScene(changeScene: false)
     }
 
     func removeDeadWidgetsFromScenes() {
@@ -275,7 +407,7 @@ extension Model {
         updateRemoteSceneSettings()
     }
 
-    func attachSingleLayout(scene: SettingsScene) {
+    func attachSingleLayout(scene: SettingsScene, resolver: SceneResolver) {
         guard !isChatPhone() else {
             return
         }
@@ -283,31 +415,43 @@ extension Model {
         deactivateAllMediaPlayers()
         switch scene.videoSource.cameraPosition {
         case .back:
-            attachCamera(scene: scene, position: .back)
+            attachCamera(scene: scene, position: .back, resolver: resolver)
         case .front:
-            attachCamera(scene: scene, position: .front)
+            attachCamera(scene: scene, position: .front, resolver: resolver)
             streamOverlay.isFrontCameraSelected = true
         case .rtmp:
-            attachBufferedCamera(cameraId: scene.videoSource.rtmpCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.rtmpCameraId, scene: scene, resolver: resolver)
         case .srtla:
-            attachBufferedCamera(cameraId: scene.videoSource.srtlaCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.srtlaCameraId, scene: scene, resolver: resolver)
         case .srtClient:
-            attachBufferedCamera(cameraId: scene.videoSource.srtClientCameraId, scene: scene)
+            attachBufferedCamera(
+                cameraId: scene.videoSource.srtClientCameraId,
+                scene: scene,
+                resolver: resolver
+            )
         case .rist:
-            attachBufferedCamera(cameraId: scene.videoSource.ristCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.ristCameraId, scene: scene, resolver: resolver)
         case .rtsp:
-            attachBufferedCamera(cameraId: scene.videoSource.rtspCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.rtspCameraId, scene: scene, resolver: resolver)
         case .whip:
-            attachBufferedCamera(cameraId: scene.videoSource.whipCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.whipCameraId, scene: scene, resolver: resolver)
         case .whep:
-            attachBufferedCamera(cameraId: scene.videoSource.whepCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.whepCameraId, scene: scene, resolver: resolver)
+        case .mobcam:
+            attachBufferedCamera(cameraId: scene.videoSource.mobcamCameraId, scene: scene, resolver: resolver)
         case .mediaPlayer:
             mediaPlayers[scene.videoSource.mediaPlayerCameraId]?.activate()
-            attachBufferedCamera(cameraId: scene.videoSource.mediaPlayerCameraId, scene: scene)
+            attachBufferedCamera(
+                cameraId: scene.videoSource.mediaPlayerCameraId,
+                scene: scene,
+                resolver: resolver
+            )
         case .external:
-            attachExternalCamera(scene: scene)
+            attachExternalCamera(scene: scene, resolver: resolver)
         case .screenCapture:
-            attachBufferedCamera(cameraId: screenCaptureCameraId, scene: scene)
+            attachBufferedCamera(cameraId: scene.videoSource.screenCaptureCameraId,
+                                 scene: scene,
+                                 resolver: resolver)
         case .backTripleLowEnergy:
             attachBackTripleLowEnergyCamera()
         case .backDualLowEnergy:
@@ -315,7 +459,7 @@ extension Model {
         case .backWideDualLowEnergy:
             attachBackWideDualLowEnergyCamera()
         case .none:
-            attachBufferedCamera(cameraId: noneCameraId, scene: scene)
+            attachBufferedCamera(cameraId: noneCameraId, scene: scene, resolver: resolver)
         }
     }
 
@@ -351,51 +495,42 @@ extension Model {
         enabledScenes.firstIndex(where: { $0.id == id })
     }
 
-    func isCaptureDeviceWidget(widget: SettingsWidget) -> Bool {
-        var addedSceneIds: Set<UUID> = []
-        return isCaptureDeviceWidgetInternal(widget: widget, addedSceneIds: &addedSceneIds)
-    }
-
     func getFillFrame(scene: SettingsScene) -> Bool {
         scene.fillFrame
     }
 
-    func widgetsInCurrentSceneOrRemoteScene(onlyEnabled: Bool) -> [WidgetInScene] {
-        var widgets: [WidgetInScene] = []
+    func drawnWidgetsInSelectedAndRemoteScene(resolver: SceneResolver? = nil) -> [SettingsWidget] {
+        let resolver = resolver ?? makeSceneResolver()
+        var widgets: [SettingsWidget] = []
         if let scene = getSelectedScene() {
-            widgets += getSceneWidgets(scene: scene, onlyEnabled: onlyEnabled)
+            widgets = resolver.resolve(scene, includeRemote: true).localDrawnWidgets().map(\.widget)
         }
-        if let remoteSceneId = database.remoteSceneId,
-           let scene = database.scenes.first(where: { $0.id == remoteSceneId })
+        guard let remoteSceneId = database.remoteSceneId,
+              let remoteScene = database.findScene(id: remoteSceneId)
+        else {
+            return widgets
+        }
+        var widgetIds = Set(widgets.map(\.id))
+        for widget in resolver.resolve(remoteScene).drawnWidgets().map(\.widget)
+            where widgetIds.insert(widget.id).inserted
         {
-            widgets += getSceneWidgets(scene: scene, onlyEnabled: onlyEnabled)
+            widgets.append(widget)
         }
-        return removeDuplicatedWidgets(widgets: widgets)
+        return widgets
     }
 
-    func widgetsInCurrentScene(onlyEnabled: Bool) -> [WidgetInScene] {
+    func sceneWidgetsInSelectedScene() -> [ResolvedSceneWidget] {
         guard let scene = getSelectedScene() else {
             return []
         }
-        let widgets = getSceneWidgets(scene: scene, onlyEnabled: onlyEnabled)
-        return removeDuplicatedWidgets(widgets: widgets)
+        return resolveScene(scene, includeDisabledSceneWidgets: true).widgets.filter(\.front)
     }
 
-    private func removeDuplicatedWidgets(widgets: [WidgetInScene]) -> [WidgetInScene] {
-        var found: [UUID] = []
-        return widgets.filter {
-            if found.contains($0.widget.id) {
-                return false
-            } else {
-                found.append($0.widget.id)
-                return true
-            }
+    func widgetControlsInSelectedScene() -> [ResolvedSceneWidget] {
+        guard let scene = getSelectedScene() else {
+            return []
         }
-    }
-
-    func getSceneWidgets(scene: SettingsScene, onlyEnabled: Bool) -> [WidgetInScene] {
-        var addedSceneIds: Set<UUID> = []
-        return getSceneWidgetsInternal(scene, onlyEnabled, &addedSceneIds)
+        return resolveScene(scene).drawnWidgets().filter { $0.widget.hasQuickButtonControls() }
     }
 
     func switchToNextSceneRoundRobin() {
@@ -410,12 +545,168 @@ extension Model {
     }
 
     func appendWidgetToScene(scene: SettingsScene, widget: SettingsWidget) {
+        guard addableWidgets(scene: scene).contains(where: { $0 === widget }) else {
+            return
+        }
         scene.widgets.append(SettingsSceneWidget(widget: widget))
         var attachCamera = false
-        if scene.id == getSelectedScene()?.id {
+        if isSceneShownInSelectedScene(scene: scene) {
             attachCamera = isCaptureDeviceWidget(widget: widget)
         }
         sceneUpdated(attachCamera: attachCamera)
+    }
+
+    func sceneEnabledChanged(scene: SettingsScene) {
+        if getSelectedScene() === scene {
+            resetSelectedScene()
+        } else {
+            sceneSelector.sceneIndex += 0
+        }
+    }
+
+    func sceneSetCamera(scene: SettingsScene, settingsCameraId: SettingsCameraId) {
+        scene.updateCameraId(settingsCameraId: settingsCameraId)
+        sceneUpdated(attachCamera: true, updateRemoteScene: false)
+    }
+
+    func sceneVideoSourceRotationChanged() {
+        sceneUpdated(updateRemoteScene: false)
+    }
+
+    func sceneVideoSourceSettingsChanged() {
+        sceneUpdated(attachCamera: true, updateRemoteScene: false)
+    }
+
+    func sceneQuickSwitchGroupChanged(scene: SettingsScene) {
+        if getSelectedScene() === scene {
+            resetSelectedScene(changeScene: false, attachCamera: true)
+        }
+    }
+
+    func sceneMicChanged(scene: SettingsScene) {
+        if getSelectedScene() === scene {
+            switchMicIfNeededAfterSceneSwitch()
+        }
+    }
+
+    func sceneBackgroundColorChanged() {
+        sceneSelector.objectWillChange.send()
+    }
+
+    func widgetEnabledChanged(widget: SettingsWidget) {
+        sceneUpdated(attachCamera: isCaptureDeviceWidget(widget: widget))
+    }
+
+    func chatWidgetSettingsChanged(widget: SettingsWidget) {
+        getChatEffect(id: widget.id)?.setSettings(settings: widget.chat)
+        updateWidgetOutlines()
+    }
+
+    func bingoCardWidgetSettingsChanged(widget: SettingsWidget) {
+        getBingoCardEffect(id: widget.id)?.setSettings(settings: widget.bingoCard)
+    }
+
+    func vTuberWidgetSettingsChanged(widget: SettingsWidget) {
+        let vTuber = widget.vTuber
+        getVTuberEffect(id: widget.id)?.setSettings(
+            cameraFieldOfView: vTuber.cameraFieldOfView,
+            cameraPositionY: vTuber.cameraPositionY,
+            mirror: vTuber.mirror,
+            sensitivity: vTuber.sensitivity,
+            armsAngle: vTuber.armsAngle
+        )
+    }
+
+    func pngTuberWidgetSettingsChanged(widget: SettingsWidget) {
+        getPngTuberEffect(id: widget.id)?.setSettings(mirror: widget.pngTuber.mirror,
+                                                      sensitivity: widget.pngTuber.sensitivity)
+    }
+
+    func videoSourceWidgetSetCamera(widget: SettingsWidget, settingsCameraId: SettingsCameraId) {
+        widget.videoSource.updateCameraId(settingsCameraId: settingsCameraId)
+        sceneUpdated(attachCamera: true, updateRemoteScene: false)
+    }
+
+    func vTuberWidgetSetCamera(widget: SettingsWidget, settingsCameraId: SettingsCameraId) {
+        widget.vTuber.updateCameraId(settingsCameraId: settingsCameraId)
+        sceneUpdated(attachCamera: true, updateRemoteScene: false)
+    }
+
+    func pngTuberWidgetSetCamera(widget: SettingsWidget, settingsCameraId: SettingsCameraId) {
+        widget.pngTuber.updateCameraId(settingsCameraId: settingsCameraId)
+        sceneUpdated(attachCamera: true, updateRemoteScene: false)
+    }
+
+    func videoSourceWidgetSettingsChanged(widget: SettingsWidget) {
+        getVideoSourceEffect(id: widget.id)?.setSettings(settings: widget.videoSource.toEffectSettings())
+        updateCameraPreviewWidgets()
+    }
+
+    func chatEmoteComboWidgetSettingsChanged(widget: SettingsWidget) {
+        getChatEmoteComboEffect(id: widget.id)?.setSettings(settings: widget.chatEmoteCombo)
+    }
+
+    func snapshotWidgetShowtimeChanged(widget: SettingsWidget) {
+        getSnapshotEffect(id: widget.id)?.setSettings(showtime: widget.snapshot.showtime)
+    }
+
+    func textWidgetBackgroundColorChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setBackgroundColor(color: widget.text.backgroundColor)
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetForegroundColorChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setForegroundColor(color: widget.text.foregroundColor)
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetFontSizeChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setFontSize(size: CGFloat(widget.text.fontSize))
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetFontChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setFont(font: widget.text.font)
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetFontDesignChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setFontDesign(design: widget.text.fontDesign.toSystem())
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetFontWeightChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setFontWeight(weight: widget.text.fontWeight.toSystem())
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetFontMonospacedDigitsChanged(widget: SettingsWidget) {
+        for effect in getTextEffects(id: widget.id) {
+            effect.setFontMonospacedDigits(enabled: widget.text.fontMonospacedDigits)
+        }
+        remoteSceneSettingsUpdated()
+    }
+
+    func textWidgetLayoutChanged(widget: SettingsWidget) {
+        let text = widget.text
+        for effect in getTextEffects(id: widget.id) {
+            effect.setLayout(alignment: text.horizontalAlignment.toSystem(),
+                             width: text.widthEnabled ? text.width : nil,
+                             cornerRadius: Double(text.cornerRadius))
+        }
+        remoteSceneSettingsUpdated()
     }
 
     func textWidgetTextChanged(widget: SettingsWidget) {
@@ -429,9 +720,9 @@ extension Model {
             updateLapTimes(widget.text, effect, parts)
             updateSubtitles(widget.text, effect, parts)
         }
-        updateNeedsWeather(widget.text, parts)
-        updateNeedsGeography(widget.text, parts)
-        updateNeedsGForce(widget.text, parts)
+        widget.text.needsWeather = parts.isWeatherVariable()
+        widget.text.needsGeography = parts.isGeographyVariable()
+        widget.text.needsGForce = parts.isGForceVariable()
         sceneUpdated()
     }
 
@@ -471,21 +762,18 @@ extension Model {
         guard !mapEffects.isEmpty else {
             return
         }
-        let location: CLLocation
-        if let remoteSceneLocation = remoteSceneData.location {
-            location = remoteSceneLocation.toLocation()
-        } else {
-            guard var latestKnownLocation = locationManager.getLatestKnownLocation() else {
-                return
-            }
-            if isLocationInPrivacyRegion(location: latestKnownLocation) {
-                latestKnownLocation = .init()
-            }
-            remoteControlAssistantSetRemoteSceneDataLocation(location: latestKnownLocation)
-            location = latestKnownLocation
+        var location = locationManager.getLatestKnownLocation()
+        if let latestKnownLocation = location, isLocationInPrivacyRegion(location: latestKnownLocation) {
+            location = CLLocation()
         }
-        for mapEffect in mapEffects.values {
-            mapEffect.updateLocation(location: location)
+        if let location {
+            remoteControlAssistantSetRemoteSceneDataLocation(location: location)
+        }
+        let remoteLocation = remoteSceneData.location?.toLocation()
+        for (widgetId, mapEffect) in mapEffects {
+            if let location = isRemoteSceneWidget(id: widgetId) ? remoteLocation : location {
+                mapEffect.updateLocation(location: location)
+            }
         }
     }
 
@@ -505,8 +793,12 @@ extension Model {
             activeBufferedVideoIds.contains(scene.videoSource.whipCameraId)
         case .whep:
             activeBufferedVideoIds.contains(scene.videoSource.whepCameraId)
+        case .mobcam:
+            activeBufferedVideoIds.contains(scene.videoSource.mobcamCameraId)
         case .external:
             isExternalCameraConnected(cameraId: scene.videoSource.externalCameraId)
+        case .screenCapture:
+            isScreenCaptureActive(id: scene.videoSource.screenCaptureCameraId)
         default:
             true
         }
@@ -526,66 +818,69 @@ extension Model {
         return isSceneVideoSourceActive(scene: scene)
     }
 
-    func getBuiltinCameraDevices(scene: SettingsScene, sceneDevice: AVCaptureDevice?) -> CaptureDevices {
+    func getBuiltinCameraDevices(scene: SettingsScene,
+                                 sceneDevice: AVCaptureDevice?,
+                                 resolver: SceneResolver) -> CaptureDevices
+    {
         var devices = CaptureDevices(hasSceneDevice: false, devices: [])
         if let sceneDevice {
             devices.hasSceneDevice = true
             devices.devices.append(makeCaptureDevice(device: sceneDevice))
         }
-        var addedSceneIds: Set<UUID> = []
         if let quickSwitchGroup = scene.quickSwitchGroup {
             for otherScene in enabledScenes where otherScene.quickSwitchGroup == quickSwitchGroup {
                 getBuiltinCameraDevices(videoSource: otherScene.videoSource, devices: &devices.devices)
-                getBuiltinCameraDevicesInScene(scene: otherScene,
-                                               devices: &devices.devices,
-                                               addedSceneIds: &addedSceneIds)
+                getBuiltinCameraDevicesInScene(
+                    scene: otherScene,
+                    devices: &devices.devices,
+                    resolver: resolver
+                )
             }
         }
-        getBuiltinCameraDevicesInScene(scene: scene,
-                                       devices: &devices.devices,
-                                       addedSceneIds: &addedSceneIds)
+        getBuiltinCameraDevicesInScene(scene: scene, devices: &devices.devices, resolver: resolver)
         return devices
     }
 
-    func getCameraPreviewDeviceIds(scene: SettingsScene, sceneDevice: AVCaptureDevice?) -> [UUID] {
+    func getCameraPreviewDeviceIds(scene: SettingsScene,
+                                   sceneDevice: AVCaptureDevice?,
+                                   resolver: SceneResolver) -> [UUID]
+    {
         var deviceIds: Set<UUID> = []
         if let sceneDevice {
             deviceIds.insert(makeCaptureDevice(device: sceneDevice).id)
         }
-        for otherScene in getQuickSwitchScenes(scene: scene) {
+        for otherScene in getQuickSwitchScenes(scene: scene, resolver: resolver) {
             var devices: [CaptureDevice] = []
             getBuiltinCameraDevices(videoSource: otherScene.videoSource, devices: &devices)
             deviceIds.formUnion(devices.map(\.id))
-            deviceIds.formUnion(getCameraPreviewWidgets(scene: otherScene).map(\.deviceId))
+            deviceIds.formUnion(getCameraPreviewWidgets(resolvedScene: resolver.resolve(otherScene))
+                .map(\.deviceId))
         }
         return Array(deviceIds)
     }
 
-    private func getQuickSwitchScenes(scene: SettingsScene) -> [SettingsScene] {
-        let deviceIds = getSceneBuiltinCameraDeviceIds(scene: scene)
+    private func getQuickSwitchScenes(scene: SettingsScene, resolver: SceneResolver) -> [SettingsScene] {
+        let deviceIds = getSceneBuiltinCameraDeviceIds(scene: scene, resolver: resolver)
         return enabledScenes.filter { otherScene in
             if let quickSwitchGroup = scene.quickSwitchGroup,
                otherScene.quickSwitchGroup == quickSwitchGroup
             {
                 return true
             }
-            return getSceneBuiltinCameraDeviceIds(scene: otherScene) == deviceIds
+            return getSceneBuiltinCameraDeviceIds(scene: otherScene, resolver: resolver) == deviceIds
         }
     }
 
-    private func getSceneBuiltinCameraDeviceIds(scene: SettingsScene) -> Set<UUID> {
+    private func getSceneBuiltinCameraDeviceIds(scene: SettingsScene, resolver: SceneResolver) -> Set<UUID> {
         var devices: [CaptureDevice] = []
         getBuiltinCameraDevices(videoSource: scene.videoSource, devices: &devices)
-        var addedSceneIds: Set<UUID> = []
-        getBuiltinCameraDevicesInScene(scene: scene, devices: &devices, addedSceneIds: &addedSceneIds)
+        getBuiltinCameraDevicesInScene(scene: scene, devices: &devices, resolver: resolver)
         return Set(devices.map(\.id))
     }
 
-    func getCameraPreviewWidgets(scene: SettingsScene) -> [CameraPreviewWidget] {
+    private func getCameraPreviewWidgets(resolvedScene: ResolvedScene) -> [CameraPreviewWidget] {
         var widgets: [CameraPreviewWidget] = []
-        for widget in removeDuplicatedWidgets(widgets: getSceneWidgets(scene: scene, onlyEnabled: true))
-            where widget.widget.type == .videoSource
-        {
+        for widget in resolvedScene.localDrawnWidgets() where widget.widget.type == .videoSource {
             let videoSource = widget.widget.videoSource
             guard let cameraId = videoSource.videoSource.getCaptureDeviceCameraId(),
                   let device = AVCaptureDevice(uniqueID: cameraId)
@@ -600,6 +895,7 @@ extension Model {
                 shape: WidgetShape(contentRegion: CGRect(origin: .zero, size: media.getCanvasSize()),
                                    rotation: videoSource.rotation)
             )
+            previewWidget.shape.crop(widget.sceneWidget.layout.crop, videoSource.mirror)
             for effect in widget.widget.effects where effect.enabled && effect.type == .shape {
                 previewWidget.shape.apply(effect.shape.toSettings())
             }
@@ -612,7 +908,11 @@ extension Model {
         guard let scene = getSelectedScene() else {
             return
         }
-        cameraPreviewView.setWidgets(widgets: getCameraPreviewWidgets(scene: scene),
+        updateCameraPreviewWidgets(resolvedScene: resolveScene(scene))
+    }
+
+    private func updateCameraPreviewWidgets(resolvedScene: ResolvedScene) {
+        cameraPreviewView.setWidgets(widgets: getCameraPreviewWidgets(resolvedScene: resolvedScene),
                                      canvasSize: media.getCanvasSize())
     }
 
@@ -632,8 +932,6 @@ extension Model {
         whirlpoolEffect = WhirlpoolEffect(angle: database.whirlpoolAngle)
         pinchEffect = PinchEffect(scale: database.pinchScale)
         fixedHorizonEffect = FixedHorizonEffect()
-        glassesEffect = createGlassesEffect()
-        sparkleEffect = createSparkleEffect()
         beautyEffect = BeautyEffect(fps: Float(stream.fps))
         beautyEffect.setSmoothnessSettings(radius: database.beauty.smoothnessRadius,
                                            strength: database.beauty.smoothnessStrength)
@@ -642,50 +940,8 @@ extension Model {
                                       strength: database.beauty.shapeStrength)
     }
 
-    private func createGlassesEffect() -> AlertsEffect {
-        let settings = SettingsWidgetAlerts()
-        settings.disableAll()
-        settings.quickButton.enabled = true
-        settings.quickButton.positionType = .face
-        settings.quickButton.facePosition.x = 0.24
-        settings.quickButton.facePosition.y = 0.30
-        settings.quickButton.facePosition.width = 0.49
-        settings.quickButton.facePosition.height = 0.49
-        settings.quickButton.imageId = database.alertsMediaGallery.getGlassesImageId()
-        settings.quickButton.imageLoopCount = 3
-        return AlertsEffect(settings: settings,
-                            delegate: self,
-                            mediaStorage: alertMediaStorage,
-                            bundledImages: database.alertsMediaGallery.bundledImages,
-                            bundledSounds: database.alertsMediaGallery.bundledSounds)
-    }
-
-    private func createSparkleEffect() -> AlertsEffect {
-        let settings = SettingsWidgetAlerts()
-        settings.disableAll()
-        settings.quickButton.enabled = true
-        settings.quickButton.positionType = .face
-        settings.quickButton.facePosition.x = (alertsEffectBackgroundRightEyeRectangle.topLeftX
-            + alertsEffectBackgroundRightEyeRectangle.bottomRightX) / 2 + 0.01
-        settings.quickButton.facePosition.y = alertsEffectBackgroundRightEyeRectangle.topLeftY + 0.03
-        settings.quickButton.facePosition.width = alertsEffectBackgroundRightEyeRectangle.width() * 0.8
-        settings.quickButton.facePosition.height = alertsEffectBackgroundRightEyeRectangle.height() * 0.8
-        settings.quickButton.imageId = database.alertsMediaGallery.getWhiteStarImageId()
-        return AlertsEffect(settings: settings,
-                            delegate: self,
-                            mediaStorage: alertMediaStorage,
-                            bundledImages: database.alertsMediaGallery.bundledImages,
-                            bundledSounds: database.alertsMediaGallery.bundledSounds)
-    }
-
     private func registerGlobalVideoEffects(scene: SettingsScene) -> [VideoEffect] {
-        var effects: [VideoEffect] = []
-        if let sparkleEffect {
-            effects.append(sparkleEffect)
-        }
-        if let glassesEffect {
-            effects.append(glassesEffect)
-        }
+        var effects: [VideoEffect] = [reactionEffect]
         let fixedHorizonStatus: String
         if isFixedHorizonEnabled(scene: scene) {
             fixedHorizonEffect.start(portrait: stream.portrait)
@@ -842,11 +1098,11 @@ extension Model {
         }
         browserEffects.removeAll()
         for widget in widgets where widget.type == .browser {
-            guard let url = URL(string: widget.browser.url) else {
+            guard let request = widget.browser.getRequest() else {
                 continue
             }
             let effect = BrowserEffect(
-                url: url,
+                request: request,
                 styleSheet: widget.browser.styleSheet,
                 widget: widget.browser,
                 moblinAccess: widget.browser.moblinAccess,
@@ -855,6 +1111,7 @@ extension Model {
             effect.effects = widget.getEffects(model: self)
             browserEffects[widget.id] = effect
         }
+        moblinCloudMediaShareEffectsReset()
     }
 
     private func resetMapVideoEffects(widgets: [SettingsWidget]) {
@@ -910,13 +1167,17 @@ extension Model {
             let path = vTuberStorage.makePath(id: widget.vTuber.id)
             switch widget.vTuber.type {
             case .vrm:
-                vTuberEffects[widget.id] = VTuberVrmEffect(
-                    vrm: path,
-                    cameraFieldOfView: widget.vTuber.cameraFieldOfView,
-                    cameraPositionY: widget.vTuber.cameraPositionY
-                )
+                if #available(iOS 18, *) {
+                    vTuberEffects[widget.id] = VTuberVrmEffect(
+                        vrm: path,
+                        cameraFieldOfView: widget.vTuber.cameraFieldOfView,
+                        cameraPositionY: widget.vTuber.cameraPositionY
+                    )
+                }
             case .live2D:
-                vTuberEffects[widget.id] = VTuberLive2DEffect(directory: path)
+                vTuberEffects[widget.id] = VTuberLive2DEffect(directory: path) { [weak self] in
+                    self?.updateWidgetOutlines()
+                }
             }
         }
     }
@@ -1060,7 +1321,7 @@ extension Model {
 
     private func setSceneId(id: UUID) {
         sceneSelector.selectedSceneId = id
-        remoteControlStateChanged(state: RemoteControlAssistantStreamerState(scene: id))
+        remoteControlStateChanged(state: RemoteControlState(scene: id))
         if isWatchLocal() {
             sendSceneToWatch(id: sceneSelector.selectedSceneId)
         }
@@ -1078,13 +1339,10 @@ extension Model {
         }
     }
 
-    private func findSceneWidget(scene: SettingsScene, widgetId: UUID) -> SettingsSceneWidget? {
-        scene.widgets.first(where: { $0.widgetId == widgetId })
-    }
-
-    private func sceneUpdatedOn(scene: SettingsScene, attachCamera: Bool) {
+    private func sceneUpdatedOn(scene: SettingsScene, resolver: SceneResolver, attachCamera: Bool) {
+        let resolvedScene = resolver.resolve(scene, includeRemote: true)
         var effects: [VideoEffect] = []
-        if database.color.lutEnabled, database.color.space == .appleLog {
+        if database.color.lutEnabled, database.color.space.isAppleLog() {
             effects.append(lutEffect)
         }
         for lut in database.color.allLuts() {
@@ -1094,18 +1352,12 @@ extension Model {
             effects.append(lutEffect)
         }
         effects += registerGlobalVideoEffects(scene: scene)
-        var addedScenes: [SettingsScene] = []
         var needsSpeechToText = false
         enabledAlertsEffects.removeAll()
         enabledSnapshotEffects.removeAll()
         enabledChatEffects.removeAll()
         enabledChatEmoteComboEffects.removeAll()
-        var scene = scene
-        if let remoteSceneWidget = remoteSceneWidgets.first {
-            scene = scene.clone()
-            scene.widgets.append(SettingsSceneWidget(widgetId: remoteSceneWidget.id))
-        }
-        addSceneEffects(scene, &effects, &addedScenes, &needsSpeechToText)
+        addSceneEffects(resolvedScene.drawnWidgets(), &effects, &needsSpeechToText)
         if !drawOnStream.lines.isEmpty {
             effects.append(drawOnStreamEffect)
         }
@@ -1129,10 +1381,10 @@ extension Model {
         }
         media.setSpeechToText(enabled: needsSpeechToText)
         if attachCamera {
-            attachSingleLayout(scene: scene)
+            attachSingleLayout(scene: scene, resolver: resolver)
         } else {
             media.usePendingAfterAttachEffects()
-            updateCameraPreviewWidgets()
+            updateCameraPreviewWidgets(resolvedScene: resolvedScene)
         }
         // To do: Should update on first frame in draw effect instead.
         if !drawOnStream.lines.isEmpty {
@@ -1146,32 +1398,26 @@ extension Model {
     }
 
     private func addSceneEffects(
-        _ scene: SettingsScene,
+        _ drawnWidgets: [ResolvedSceneWidget],
         _ effects: inout [VideoEffect],
-        _ addedScenes: inout [SettingsScene],
         _ needsSpeechToText: inout Bool
     ) {
-        guard !addedScenes.contains(scene) else {
-            return
-        }
-        addedScenes.append(scene)
-        for sceneWidget in scene.widgets {
-            guard let widget = findWidget(id: sceneWidget.widgetId), widget.enabled else {
-                continue
-            }
+        for drawnWidget in drawnWidgets {
+            let sceneWidget = drawnWidget.sceneWidget
+            let widget = drawnWidget.widget
             switch widget.type {
             case .image:
                 addSceneImageEffects(sceneWidget, widget, &effects)
             case .text:
                 addSceneTextEffects(sceneWidget, widget, &effects, &needsSpeechToText)
             case .browser:
-                addSceneBrowserEffects(sceneWidget, widget, scene, &effects, &needsSpeechToText)
+                addSceneBrowserEffects(sceneWidget, widget, drawnWidgets, &effects, &needsSpeechToText)
             case .crop:
-                addSceneCropEffects(widget, scene, &effects)
+                addSceneCropEffects(widget, drawnWidgets, &effects)
             case .map:
                 addSceneMapEffects(sceneWidget, widget, &effects)
             case .scene:
-                addSceneSceneEffects(widget, &effects, &addedScenes, &needsSpeechToText)
+                break
             case .slideshow:
                 addSceneSlideshowEffects(sceneWidget, widget, &effects)
             case .qrCode:
@@ -1232,7 +1478,7 @@ extension Model {
     private func addSceneBrowserEffects(
         _ sceneWidget: SettingsSceneWidget,
         _ widget: SettingsWidget,
-        _ scene: SettingsScene,
+        _ drawnWidgets: [ResolvedSceneWidget],
         _ effects: inout [VideoEffect],
         _ needsSpeechToText: inout Bool
     ) {
@@ -1241,7 +1487,7 @@ extension Model {
         }
         effect.setSceneWidget(
             sceneWidget: sceneWidget.clone(),
-            crops: findWidgetCrops(scene: scene, sourceWidgetId: widget.id)
+            crops: findWidgetCrops(drawnWidgets, widget.id)
         )
         effects.append(effect)
         if widget.browser.moblinAccess, widget.browser.speechToText {
@@ -1251,22 +1497,17 @@ extension Model {
 
     private func addSceneCropEffects(
         _ widget: SettingsWidget,
-        _ scene: SettingsScene,
+        _ drawnWidgets: [ResolvedSceneWidget],
         _ effects: inout [VideoEffect]
     ) {
-        guard let effect = browserEffects[widget.crop.sourceWidgetId], !effects.contains(effect) else {
+        let sourceWidgetId = widget.crop.sourceWidgetId
+        guard let effect = browserEffects[sourceWidgetId], !effects.contains(effect) else {
             return
         }
-        let sceneWidget: SettingsSceneWidget? = if findWidget(id: widget.crop.sourceWidgetId)?
-            .enabled == true
-        {
-            findSceneWidget(scene: scene, widgetId: widget.crop.sourceWidgetId)
-        } else {
-            nil
-        }
+        let sceneWidget = drawnWidgets.first(where: { $0.widget.id == sourceWidgetId })?.sceneWidget
         effect.setSceneWidget(
             sceneWidget: sceneWidget?.clone(),
-            crops: findWidgetCrops(scene: scene, sourceWidgetId: widget.crop.sourceWidgetId)
+            crops: findWidgetCrops(drawnWidgets, sourceWidgetId)
         )
         effects.append(effect)
     }
@@ -1281,20 +1522,6 @@ extension Model {
         }
         effect.setSceneWidget(sceneWidget: sceneWidget.clone())
         effects.append(effect)
-    }
-
-    private func addSceneSceneEffects(
-        _ widget: SettingsWidget,
-        _ effects: inout [VideoEffect],
-        _ addedScenes: inout [SettingsScene],
-        _ needsSpeechToText: inout Bool
-    ) {
-        guard let sceneWidgetScene = getLocalAndRemoteScenes()
-            .first(where: { $0.id == widget.scene.sceneId })
-        else {
-            return
-        }
-        addSceneEffects(sceneWidgetScene, &effects, &addedScenes, &needsSpeechToText)
     }
 
     private func addSceneSlideshowEffects(
@@ -1438,7 +1665,7 @@ extension Model {
         guard let effect = chatEffects[widget.id], !effects.contains(effect) else {
             return
         }
-        effect.setSceneWidget(sceneWidget: sceneWidget.clone())
+        effect.setSceneWidget(sceneWidget: sceneWidget.clone(), canvasSize: media.getCanvasSize())
         effect.start()
         enabledChatEffects.append(effect)
         effects.append(effect)
@@ -1512,80 +1739,51 @@ extension Model {
         }
     }
 
-    private func getLocalAndRemoteScenes() -> [SettingsScene] {
-        database.scenes + remoteSceneScenes
+    private func isRemoteSceneWidget(id: UUID) -> Bool {
+        remoteSceneWidgets.contains { $0.id == id }
     }
 
     private func getLocalAndRemoteWidgets() -> [SettingsWidget] {
         database.widgets + remoteSceneWidgets
     }
 
-    private func findWidgetCrops(scene: SettingsScene, sourceWidgetId: UUID) -> [WidgetCrop] {
-        var crops: [WidgetCrop] = []
-        for widget in getSceneWidgets(scene: scene, onlyEnabled: true) {
-            guard widget.widget.type == .crop else {
-                continue
-            }
-            let crop = widget.widget.crop
-            guard crop.sourceWidgetId == sourceWidgetId else {
-                continue
-            }
-            crops.append(WidgetCrop(crop: crop.clone(), sceneWidget: widget.sceneWidget.clone()))
-        }
-        return crops
+    private func findWidgetCrops(_ drawnWidgets: [ResolvedSceneWidget],
+                                 _ sourceWidgetId: UUID) -> [WidgetCrop]
+    {
+        drawnWidgets
+            .filter { $0.widget.type == .crop && $0.widget.crop.sourceWidgetId == sourceWidgetId }
+            .map { WidgetCrop(crop: $0.widget.crop.clone(), sceneWidget: $0.sceneWidget.clone()) }
     }
 
-    private func isCaptureDeviceWidgetInternal(widget: SettingsWidget,
-                                               addedSceneIds: inout Set<UUID>) -> Bool
-    {
+    func isSceneShownInSelectedScene(scene: SettingsScene) -> Bool {
+        guard let selectedScene = getSelectedScene() else {
+            return false
+        }
+        return selectedScene === scene || resolveScene(selectedScene).showsScene(scene)
+    }
+
+    func isCaptureDeviceWidget(widget: SettingsWidget) -> Bool {
         switch widget.type {
         case .scene:
-            if addedSceneIds.contains(widget.scene.sceneId) {
+            guard let sceneId = widget.scene.sceneId, let scene = database.findScene(id: sceneId) else {
                 return false
             }
-            addedSceneIds.insert(widget.scene.sceneId)
-            if let scene = database.scenes.first(where: { $0.id == widget.scene.sceneId }) {
-                for widget in getSceneWidgets(scene: scene, onlyEnabled: false) where
-                    isCaptureDeviceWidgetInternal(widget: widget.widget, addedSceneIds: &addedSceneIds)
-                {
-                    return true
-                }
+            return resolveScene(scene, includeDisabledSceneWidgets: true).widgets.contains {
+                $0.widget.type != .scene && isCaptureDeviceWidget(widget: $0.widget)
             }
-            return false
         case .videoSource:
-            return widget.videoSource.videoSource.isCaptureDevice()
+            return isCaptureDeviceVideoSource(videoSource: widget.videoSource.videoSource)
         case .vTuber:
-            return widget.vTuber.videoSource.isCaptureDevice()
+            return isCaptureDeviceVideoSource(videoSource: widget.vTuber.videoSource)
         case .pngTuber:
-            return widget.pngTuber.videoSource.isCaptureDevice()
+            return isCaptureDeviceVideoSource(videoSource: widget.pngTuber.videoSource)
         default:
             return false
         }
     }
 
-    private func getSceneWidgetsInternal(_ scene: SettingsScene,
-                                         _ onlyEnabled: Bool,
-                                         _ addedSceneIds: inout Set<UUID>) -> [WidgetInScene]
-    {
-        var widgets: [WidgetInScene] = []
-        for sceneWidget in scene.widgets {
-            guard let widget = findWidget(id: sceneWidget.widgetId), !onlyEnabled || widget.enabled else {
-                continue
-            }
-            if widget.type == .scene {
-                if addedSceneIds.contains(widget.scene.sceneId) {
-                    continue
-                }
-                widgets.append(WidgetInScene(widget: widget, sceneWidget: sceneWidget))
-                addedSceneIds.insert(widget.scene.sceneId)
-                if let scene = database.scenes.first(where: { $0.id == widget.scene.sceneId }) {
-                    widgets += getSceneWidgetsInternal(scene, onlyEnabled, &addedSceneIds)
-                }
-            } else {
-                widgets.append(WidgetInScene(widget: widget, sceneWidget: sceneWidget))
-            }
-        }
-        return widgets
+    private func isCaptureDeviceVideoSource(videoSource: SettingsVideoSource) -> Bool {
+        videoSource.isCaptureDevice() || (isMac() && videoSource.cameraPosition == .screenCapture)
     }
 
     private func updateTextWidgetsLapTimes(now: Date) {
@@ -1611,20 +1809,20 @@ extension Model {
         guard !textEffects.isEmpty else {
             return
         }
-        let variables: Variables
-        if let textStats = remoteSceneData.textStats {
-            variables = textStats.toVariables()
-        } else {
-            updateTextWidgetsLapTimes(now: now)
-            variables = createVariables(now: now, timestamp: timestamp)
-            remoteControlAssistantSetRemoteSceneDataVariables(variables: variables)
-        }
-        for effect in textEffects.values {
-            effect.updateVariables(variables: variables)
+        updateTextWidgetsLapTimes(now: now)
+        let variables = createVariables(now: now, timestamp: timestamp)
+        remoteControlAssistantSetRemoteSceneDataVariables(variables: variables)
+        let remoteVariables = remoteSceneData.textStats?.toVariables()
+        for (widgetId, effect) in textEffects {
+            if let variables = isRemoteSceneWidget(id: widgetId) ? remoteVariables : variables {
+                effect.updateVariables(variables: variables)
+            }
         }
         for effect in slideshowEffects.values {
             for slide in effect.slides {
-                if let textEffect = slide.effect as? TextEffect {
+                if let textEffect = slide.effect as? TextEffect,
+                   let variables = isRemoteSceneWidget(id: slide.widgetId) ? remoteVariables : variables
+                {
                     textEffect.updateVariables(variables: variables)
                 }
             }
@@ -1633,16 +1831,10 @@ extension Model {
 
     private func getBuiltinCameraDevicesInScene(scene: SettingsScene,
                                                 devices: inout [CaptureDevice],
-                                                addedSceneIds: inout Set<UUID>)
+                                                resolver: SceneResolver)
     {
-        guard !addedSceneIds.contains(scene.id) else {
-            return
-        }
-        addedSceneIds.insert(scene.id)
-        for sceneWidget in scene.widgets {
-            guard let widget = findWidget(id: sceneWidget.widgetId), widget.enabled else {
-                continue
-            }
+        for drawnWidget in resolver.resolve(scene).drawnWidgets() {
+            let widget = drawnWidget.widget
             switch widget.type {
             case .videoSource:
                 getBuiltinCameraDevices(videoSource: widget.videoSource.videoSource, devices: &devices)
@@ -1650,10 +1842,6 @@ extension Model {
                 getBuiltinCameraDevices(videoSource: widget.vTuber.videoSource, devices: &devices)
             case .pngTuber:
                 getBuiltinCameraDevices(videoSource: widget.pngTuber.videoSource, devices: &devices)
-            case .scene:
-                getBuiltinCameraDevicesForSceneWidget(scene: widget.scene,
-                                                      devices: &devices,
-                                                      addedSceneIds: &addedSceneIds)
             default:
                 break
             }
@@ -1666,17 +1854,6 @@ extension Model {
            !devices.contains(where: { $0.device == device })
         {
             devices.append(makeCaptureDevice(device: device))
-        }
-    }
-
-    private func getBuiltinCameraDevicesForSceneWidget(scene: SettingsWidgetScene,
-                                                       devices: inout [CaptureDevice],
-                                                       addedSceneIds: inout Set<UUID>)
-    {
-        if let scene = database.scenes.first(where: { $0.id == scene.sceneId }) {
-            getBuiltinCameraDevicesInScene(scene: scene,
-                                           devices: &devices,
-                                           addedSceneIds: &addedSceneIds)
         }
     }
 
@@ -1746,20 +1923,5 @@ extension Model {
         }
         text.needsSubtitles = !text.subtitles.isEmpty
         reloadSpeechToText()
-    }
-
-    private func updateNeedsWeather(_ text: SettingsWidgetText, _ parts: [TextFormatPart]) {
-        text.needsWeather = parts.isWeatherVariable()
-        startWeatherManager()
-    }
-
-    private func updateNeedsGeography(_ text: SettingsWidgetText, _ parts: [TextFormatPart]) {
-        text.needsGeography = parts.isGeographyVariable()
-        startGeographyManager()
-    }
-
-    private func updateNeedsGForce(_ text: SettingsWidgetText, _ parts: [TextFormatPart]) {
-        text.needsGForce = parts.isGForceVariable()
-        startGForceManager()
     }
 }

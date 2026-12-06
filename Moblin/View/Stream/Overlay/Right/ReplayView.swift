@@ -82,16 +82,15 @@ private struct ReplayControlsSpeedPicker: View {
     @ObservedObject var replay: ReplayProvider
 
     var body: some View {
-        SegmentedHPicker(items: SettingsReplaySpeed.allCases, selectedItem: $replay.speed) {
+        SegmentedHPicker(
+            items: SettingsReplaySpeed.allCases,
+            selectedItem: $replay.speed,
+            backgroundColor: .clear
+        ) {
             Text($0.rawValue)
                 .font(.subheadline)
                 .frame(height: 35)
         }
-        .cornerRadius(7)
-        .overlay(
-            RoundedRectangle(cornerRadius: 7)
-                .stroke(pickerBorderColor)
-        )
         .frame(width: 90)
         .onChange(of: replay.speed) { _ in
             model.replaySpeedChanged()
@@ -173,6 +172,10 @@ private struct ControlRowView<Content: View>: View {
         .frame(height: 45)
         .background(backgroundColor)
         .cornerRadius(5)
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .stroke(pickerBorderColor)
+        )
     }
 }
 
@@ -282,10 +285,13 @@ private struct ReplayHistory: View {
             }
             .frame(height: height())
         }
-        .scrollIndicators(.hidden)
         .padding(4)
         .background(backgroundColor)
         .cornerRadius(5)
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .stroke(pickerBorderColor)
+        )
     }
 }
 

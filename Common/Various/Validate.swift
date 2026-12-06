@@ -1,5 +1,19 @@
 import Foundation
 
+func streamKeyInUseError(streamKey: String, existingStreamKeys: [String]) -> String? {
+    if existingStreamKeys.contains(streamKey) {
+        return String(localized: "Already in use")
+    }
+    return nil
+}
+
+func isValidNonEmpty(value: String) -> String? {
+    if value.isEmpty {
+        return String(localized: "Empty")
+    }
+    return nil
+}
+
 func isValidIngestLatency(value: String) -> String? {
     guard let latency = Int32(value) else {
         return String(localized: "Not a number")
@@ -34,13 +48,6 @@ func isValidPort(value: String) -> String? {
         return String(localized: "Too big")
     }
     return nil
-}
-
-func isValidAudioBitrate(bitrate: Int) -> Bool {
-    guard bitrate >= 32000, bitrate <= 320_000, bitrate % 32000 == 0 else {
-        return false
-    }
-    return true
 }
 
 func isValidRtmpUrl(url: String, rtmpStreamKeyRequired: Bool) -> String? {

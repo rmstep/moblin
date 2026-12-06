@@ -1,8 +1,6 @@
 import MetalPetal
-import SceneKit
 import SwiftUI
 import Vision
-import VRMSceneKit
 
 private class PngCoordinate: Decodable {
     // periphery:ignore
@@ -31,7 +29,6 @@ private class PngTuberImage: Decodable {
     let costumeLayers: [Int]
     // periphery:ignore
     let identification: Int
-    // var ignoreBounce: Bool
     let imageData: EffectImageCgImage
     // periphery:ignore
     let offset: PngCoordinate
@@ -87,6 +84,28 @@ private class PngTuberFile {
     }
 }
 
+private func pngTuberCostumeImages(model: PngTuberFile?, costume: Int) -> [PngTuberImage] {
+    guard let model, costume >= 1, costume <= 10 else {
+        return []
+    }
+    return model.images
+        .sorted(by: { $0.zIndex < $1.zIndex })
+        .filter { $0.costumeLayers[costume - 1] == 1 }
+}
+
+private func pngTuberContentSize(model: PngTuberFile?, costume: Int) -> CGSize? {
+    let size = pngTuberCostumeImages(model: model, costume: costume).reduce(CGSize.zero) {
+        CGSize(
+            width: max($0.width, $1.imageData.size.width),
+            height: max($0.height, $1.imageData.size.height)
+        )
+    }
+    guard size.width > 0, size.height > 0 else {
+        return nil
+    }
+    return size
+}
+
 final class PngTuberEffect: VideoEffect, @unchecked Sendable {
     private let model: PngTuberFile?
     private var videoSourceId: UUID = .init()
@@ -96,6 +115,7 @@ final class PngTuberEffect: VideoEffect, @unchecked Sendable {
     private var isLeftEyeOpen = true
     private var currentCostumeImages: [PngTuberImage] = []
     private var sensitivity = SettingsSensitivity()
+    let contentSize: CGSize?
 
     init(model: URL, costume: Int) {
         do {
@@ -106,6 +126,7 @@ final class PngTuberEffect: VideoEffect, @unchecked Sendable {
             logger.info("png-tuber: Failed to load model with error: \(error)")
             self.model = nil
         }
+        contentSize = pngTuberContentSize(model: self.model, costume: costume)
         super.init()
         setCostume(number: costume)
     }
@@ -144,8 +165,7 @@ final class PngTuberEffect: VideoEffect, @unchecked Sendable {
             }
         }
         return pngTuberImage?
-            .resizeMirror(sceneWidget.layout, image.extent.size, mirror)
-            .move(sceneWidget.layout, image.extent.size)
+            .resizeMirrorMove(sceneWidget.layout, image.extent.size, mirror)
             .composited(over: image)
             .cropped(to: image.extent) ?? image
     }
@@ -231,16 +251,7 @@ final class PngTuberEffect: VideoEffect, @unchecked Sendable {
     }
 
     private func setCostume(number: Int) {
-        guard let model, number >= 1, number <= 10 else {
-            return
-        }
-        currentCostumeImages.removeAll()
-        for image in model.images.sorted(by: { $0.zIndex < $1.zIndex }) {
-            guard image.costumeLayers[number - 1] == 1 else {
-                continue
-            }
-            currentCostumeImages.append(image)
-        }
+        currentCostumeImages = pngTuberCostumeImages(model: model, costume: number)
     }
 
     override func needsFaceDetections(_: Double) -> VideoEffectDetectionsMode {

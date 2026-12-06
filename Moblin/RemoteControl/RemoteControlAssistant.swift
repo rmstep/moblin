@@ -8,7 +8,7 @@ protocol RemoteControlAssistantDelegate: AnyObject {
     func remoteControlAssistantConnected()
     func remoteControlAssistantDisconnected()
     func remoteControlAssistantPreview(preview: Data)
-    func remoteControlAssistantStateChanged(state: RemoteControlAssistantStreamerState)
+    func remoteControlAssistantStateChanged(state: RemoteControlState)
     func remoteControlAssistantLog(entry: String)
     func remoteControlAssistantStatus(general: RemoteControlStatusGeneral?,
                                       topLeft: RemoteControlStatusTopLeft?,
@@ -204,6 +204,117 @@ class RemoteControlAssistant: NSObject {
         }
     }
 
+    func getScenes(onSuccess: @escaping ([SettingsScene]) -> Void) {
+        performRequest(data: .getScenes) { response in
+            guard case let .getScenes(scenes: scenes) = response else {
+                return
+            }
+            onSuccess(scenes)
+        } onError: { error in
+            logger.info("remote-control-assistant: Get scenes failed with \(error)")
+        }
+    }
+
+    func getWidgets(onSuccess: @escaping ([SettingsWidget]) -> Void) {
+        performRequest(data: .getWidgets(secrets: true)) { response in
+            guard case let .getWidgets(widgets: widgets) = response else {
+                return
+            }
+            onSuccess(widgets)
+        } onError: { error in
+            logger.info("remote-control-assistant: Get widgets failed with \(error)")
+        }
+    }
+
+    func createScene(
+        scene: SettingsScene,
+        onSuccess: @escaping () -> Void,
+        onError: @escaping (String) -> Void
+    ) {
+        performRequestNoResponseData(data: .createScene(scene: scene), onSuccess: onSuccess, onError: onError)
+    }
+
+    func updateScene(
+        scene: SettingsScene,
+        onSuccess: @escaping () -> Void,
+        onError: @escaping (String) -> Void
+    ) {
+        performRequestNoResponseData(data: .updateScene(scene: scene), onSuccess: onSuccess, onError: onError)
+    }
+
+    func deleteScene(id: UUID, onSuccess: @escaping () -> Void, onError: @escaping (String) -> Void) {
+        performRequestNoResponseData(data: .deleteScene(id: id), onSuccess: onSuccess, onError: onError)
+    }
+
+    func createWidget(widget: SettingsWidget,
+                      sceneIds: [UUID],
+                      onSuccess: @escaping () -> Void,
+                      onError: @escaping (String) -> Void)
+    {
+        performRequestNoResponseData(
+            data: .createWidget(widget: widget, sceneIds: sceneIds, secrets: true),
+            onSuccess: onSuccess,
+            onError: onError
+        )
+    }
+
+    func updateWidget(widget: SettingsWidget,
+                      onSuccess: @escaping () -> Void,
+                      onError: @escaping (String) -> Void)
+    {
+        performRequestNoResponseData(
+            data: .updateWidget(widget: widget, secrets: true),
+            onSuccess: onSuccess,
+            onError: onError
+        )
+    }
+
+    func deleteWidget(id: UUID, onSuccess: @escaping () -> Void, onError: @escaping (String) -> Void) {
+        performRequestNoResponseData(data: .deleteWidget(id: id), onSuccess: onSuccess, onError: onError)
+    }
+
+    func getAlertsMediaGallery(onSuccess: @escaping (SettingsAlertsMediaGallery) -> Void) {
+        performRequest(data: .getAlertsMediaGallery) { response in
+            guard case let .getAlertsMediaGallery(gallery: gallery) = response else {
+                return
+            }
+            onSuccess(gallery)
+        } onError: { error in
+            logger.info("remote-control-assistant: Get alerts media gallery failed with \(error)")
+        }
+    }
+
+    func getVideoSources(onSuccess: @escaping ([RemoteControlVideoSource]) -> Void) {
+        performRequest(data: .getVideoSources) { response in
+            guard case let .getVideoSources(videoSources: videoSources) = response else {
+                return
+            }
+            onSuccess(videoSources)
+        } onError: { error in
+            logger.info("remote-control-assistant: Get video sources failed with \(error)")
+        }
+    }
+
+    func getEditorOptions(onSuccess: @escaping (RemoteControlEditorOptions) -> Void) {
+        performRequest(data: .getEditorOptions) { response in
+            guard case let .getEditorOptions(options: options) = response else {
+                return
+            }
+            onSuccess(options)
+        } onError: { error in
+            logger.info("remote-control-assistant: Get editor options failed with \(error)")
+        }
+    }
+
+    func setScoreboardPlayers(players: [SettingsWidgetScoreboardPlayer],
+                              onSuccess: @escaping () -> Void,
+                              onError: @escaping (String) -> Void)
+    {
+        performRequestNoResponseData(data: .setScoreboardPlayers(players: players),
+                                     onSuccess: onSuccess,
+                                     onError: onError)
+    }
+
     func reloadBrowserWidgets(onSuccess: @escaping () -> Void) {
         performRequestNoResponseData(data: .reloadBrowserWidgets, onSuccess: onSuccess)
     }
@@ -277,7 +388,7 @@ class RemoteControlAssistant: NSObject {
     }
 
     func sendMessage(text: String) {
-        performRequestNoResponseData(data: .sendMessage(text: text), onSuccess: {})
+        performRequestNoResponseData(data: .sendMessage(name: nil, text: text), onSuccess: {})
     }
 
     func music(command: RemoteControlMusicCommand, onSuccess: @escaping (RemoteControlMusicStatus) -> Void) {
@@ -476,7 +587,6 @@ class RemoteControlAssistant: NSObject {
     }
 
     private func handleStringMessage(webSocket _: NWConnection, message: String) {
-        // logger.info("remote-control-assistant: Received \(message.prefix(250))")
         do {
             let message = try RemoteControlMessageToAssistant.fromJson(data: message)
             switch message {
@@ -538,6 +648,8 @@ class RemoteControlAssistant: NSObject {
         case .wheelOfLuck:
             break
         case .icon:
+            break
+        case .mediaShare:
             break
         case let .stats(data: data):
             delegate?.remoteControlAssistantStats(data: data)
@@ -628,7 +740,7 @@ class RemoteControlAssistant: NSObject {
         gotPing = true
     }
 
-    private func handleStateEvent(state: RemoteControlAssistantStreamerState) {
+    private func handleStateEvent(state: RemoteControlState) {
         delegate?.remoteControlAssistantStateChanged(state: state)
     }
 
@@ -661,6 +773,17 @@ class RemoteControlAssistant: NSObject {
         performRequest(data: data) { _ in
             onSuccess()
         } onError: { _ in
+        }
+    }
+
+    private func performRequestNoResponseData(data: RemoteControlRequest,
+                                              onSuccess: @escaping () -> Void,
+                                              onError: @escaping (String) -> Void)
+    {
+        performRequest(data: data) { _ in
+            onSuccess()
+        } onError: { error in
+            onError(error)
         }
     }
 
@@ -725,6 +848,8 @@ extension RemoteControlAssistant: TwitchEventSubDelegate {
     func twitchEventSubChannelModerate(event _: TwitchEventSubChannelModerateEvent) {}
 
     func twitchEventSubChannelShoutoutCreate(event _: TwitchEventSubChannelShoutoutCreateEvent) {}
+
+    func twitchEventSubChannelShoutoutReceive(event _: TwitchEventSubChannelShoutoutReceiveEvent) {}
 
     func twitchEventSubChannelPollBegin(event _: TwitchEventSubChannelPollEvent) {}
 

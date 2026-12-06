@@ -324,13 +324,7 @@ extension Model {
     }
 
     func getEnabledScoreboardWidgetsInSelectedScene() -> [SettingsWidget] {
-        if let scene = getSelectedScene() {
-            getSceneWidgets(scene: scene, onlyEnabled: true)
-                .filter { $0.widget.type == .scoreboard }
-                .map(\.widget)
-        } else {
-            []
-        }
+        drawnWidgetsInSelectedScene().filter { $0.type == .scoreboard }
     }
 
     func updateScoreboardEffects() {
@@ -370,6 +364,30 @@ extension Model {
                 remoteControlScoreboardUpdate(scoreboard: scoreboard)
             }
         }
+    }
+
+    func scoreboardPlayersChanged() {
+        sceneUpdated()
+        sendScoreboardPlayersToWatch()
+    }
+
+    func scoreboardWidgetUpdated(widget: SettingsWidget) {
+        let scoreboard = widget.scoreboard
+        switch scoreboard.sport {
+        case .generic:
+            sendUpdateGenericScoreboardToWatch(id: widget.id, generic: scoreboard.generic)
+        case .padel:
+            sendUpdatePadelScoreboardToWatch(id: widget.id, padel: scoreboard.padel)
+        default:
+            break
+        }
+        remoteControlScoreboardUpdate(scoreboard: scoreboard)
+        getScoreboardEffect(id: widget.id)?
+            .update(
+                scoreboard: scoreboard,
+                config: getModularScoreboardConfig(scoreboard: scoreboard),
+                players: database.scoreboardPlayers
+            )
     }
 
     func getModularScoreboardConfig(scoreboard: SettingsWidgetScoreboard?)

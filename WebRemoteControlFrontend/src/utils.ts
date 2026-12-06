@@ -168,7 +168,6 @@ export interface RemoteControlStatusTopRight {
   srtlaRtts?: RemoteControlStatusItem;
   recording?: RemoteControlStatusItem;
   replay?: RemoteControlStatusItem;
-  browserWidgets?: RemoteControlStatusItem;
   moblink?: RemoteControlStatusItem;
   djiDevices?: RemoteControlStatusItem;
   systemMonitor?: RemoteControlStatusItem;
@@ -198,6 +197,7 @@ export interface RemoteControlSettings {
   bitratePresets: BitratePreset[];
   mics: NamedItem[];
   srt: RemoteControlSettingsSrt;
+  zoomPresets?: { front: ZoomPreset[]; back: ZoomPreset[] };
 }
 
 export interface ResponseData {
@@ -213,8 +213,8 @@ export interface RemoteControlAssistantStreamerState {
   mic?: string;
   bitrate?: string;
   zoom?: number;
-  zoomPresets?: ZoomPreset[];
   zoomPreset?: string;
+  zoomCamera?: ZoomCamera;
   debugLogging?: boolean;
   streaming?: boolean;
   recording?: boolean;
@@ -258,7 +258,15 @@ export interface NamedItem {
   name: string;
 }
 
-export interface ZoomPreset extends NamedItem {}
+export interface ZoomPreset extends NamedItem {
+  x: number;
+}
+
+export interface ZoomCamera {
+  position: "front" | "back" | "other";
+  minX: number;
+  maxX: number;
+}
 
 export interface BitratePreset {
   id: string;

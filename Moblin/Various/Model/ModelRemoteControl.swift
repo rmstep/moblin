@@ -3,6 +3,13 @@ import CoreLocation
 import Foundation
 import SwiftUI
 
+private let previewQueue = DispatchQueue(label: "com.eerimoq.moblin.remote-control-preview")
+
+@MainActor
+class RemoteControlPreview: ObservableObject {
+    @Published var image: UIImage?
+}
+
 @MainActor
 class RemoteControl: ObservableObject {
     @Published var general: RemoteControlStatusGeneral?
@@ -19,7 +26,7 @@ class RemoteControl: ObservableObject {
     @Published var macros: [RemoteControlMacro] = []
     @Published var zoomPreset = UUID()
     @Published var debugLogging = false
-    @Published var preview: UIImage?
+    let preview = RemoteControlPreview()
     @Published var recording: Bool = false
     @Published var streaming: Bool = false
     @Published var muted: Bool = false
@@ -180,7 +187,18 @@ extension Model {
         }
         remoteControlAssistant?.getSettings { settings in
             self.remoteControl.settings = settings
+            self.updateRemoteControlAssistantZoomPresets()
         }
+    }
+
+    private func updateRemoteControlAssistantZoomPresets() {
+        guard let camera = remoteControlAssistantStreamerState.zoomCamera,
+              let zoomPresets = remoteControl.settings?.zoomPresets
+        else {
+            remoteControl.zoomPresets = []
+            return
+        }
+        remoteControl.zoomPresets = zoomPresets.active(camera: camera)
     }
 
     func isRemoteControlAssistantConfigured() -> Bool {
@@ -447,7 +465,7 @@ extension Model {
         topLeft.camera = RemoteControlStatusItem(message: statusTopLeft.statusCameraText)
         topLeft.mic = RemoteControlStatusItem(message: mic.current.name)
         if zoom.hasZoom {
-            topLeft.zoom = RemoteControlStatusItem(message: zoom.statusText())
+            topLeft.zoom = RemoteControlStatusItem(message: zoom.level.statusText())
         }
         if isObsRemoteControlConfigured() {
             topLeft.obs = RemoteControlStatusItem(message: statusTopLeft.statusObsText)
@@ -458,7 +476,7 @@ extension Model {
         if isChatConfigured() {
             topLeft.chat = RemoteControlStatusItem(message: statusTopLeft.statusChatText)
         }
-        if isViewersConfigured(), isLive {
+        if isViewersConfigured() {
             topLeft.viewers = RemoteControlStatusItem(message: statusViewersText())
         }
         return topLeft
@@ -513,9 +531,6 @@ extension Model {
         }
         if stream.replay.enabled {
             topRight.replay = RemoteControlStatusItem(message: String(localized: "Enabled"))
-        }
-        if isStatusBrowserWidgetsActive() {
-            topRight.browserWidgets = RemoteControlStatusItem(message: statusTopRight.browserWidgetsStatus)
         }
         if isAnyMoblinkConfigured() {
             topRight.moblink = RemoteControlStatusItem(message: moblink.status)
@@ -594,8 +609,8 @@ extension Model {
         isRemoteControlWebRequestingPreview
     }
 
-    func createRemoteControlStateChanged() -> RemoteControlAssistantStreamerState {
-        var state = RemoteControlAssistantStreamerState()
+    func createRemoteControlStateChanged() -> RemoteControlState {
+        var state = RemoteControlState()
         if sceneSelector.sceneIndex < enabledScenes.count {
             state.scene = enabledScenes[sceneSelector.sceneIndex].id
         }
@@ -604,18 +619,9 @@ extension Model {
         if let preset = getBitratePresetByBitrate(bitrate: stream.bitrate) {
             state.bitrate = preset.id
         }
-        switch cameraPosition {
-        case .front:
-            state.zoomPresets = zoom.frontZoomPresets
-                .map { RemoteControlZoomPreset(id: $0.id, name: $0.name) }
-            state.zoomPreset = zoom.frontPresetId
-        case .back:
-            state.zoomPresets = zoom.backZoomPresets.map { RemoteControlZoomPreset(id: $0.id, name: $0.name) }
-            state.zoomPreset = zoom.backPresetId
-        default:
-            state.zoomPresets = []
-        }
-        state.zoom = zoom.x
+        state.zoomPreset = getRemoteControlZoomPresetId()
+        state.zoomCamera = makeRemoteControlZoomCamera()
+        state.zoom = zoom.level.x
         state.debugLogging = database.debug.debugLogging
         state.streaming = isLive
         state.recording = isRecording
@@ -634,10 +640,13 @@ extension Model {
         return state
     }
 
-    func remoteControlStateChanged(state: RemoteControlAssistantStreamerState) {
-        remoteControlStreamer?.stateChanged(state: state)
-        remoteControlWeb?.stateChanged(state: state)
-        moblinCloud?.stateChanged(state: state)
+    func remoteControlStateChanged(state: RemoteControlState) {
+        guard let changes = remoteControlSentState.applyChanges(from: state) else {
+            return
+        }
+        remoteControlStreamer?.stateChanged(state: changes)
+        remoteControlWeb?.stateChanged(state: changes)
+        moblinCloud?.stateChanged(state: changes)
     }
 
     func remoteControlLog(entry: String) {
@@ -661,7 +670,7 @@ extension Model {
         remoteControlWeb?.start(port: database.remoteControl.web.port)
     }
 
-    private func handleRemoteControlSetFilter(filter: RemoteControlFilter, on: Bool) {
+    func remoteControlSetFilter(filter: RemoteControlFilter, on: Bool) {
         switch filter {
         case .pixellate:
             setPixellateQuickButton(on: on)
@@ -698,7 +707,7 @@ extension Model {
         }
     }
 
-    private func handleRemoteControlTriggerReaction(reaction: RemoteControlReaction) {
+    func handleRemoteControlTriggerReaction(reaction: RemoteControlReaction) {
         guard #available(iOS 17, *) else {
             return
         }
@@ -731,8 +740,14 @@ extension Model {
                 )
             }
         let connectionPrioritiesEnabled = stream.srt.connectionPriorities.enabled
+        let tips = RemoteControlSettingsTips(
+            alertsWidgetId: database.moblinCloud.alertsWidgetId,
+            wheelOfLuckWidgetId: database.moblinCloud.wheelOfLuckWidgetId,
+            mediaShareWidgetId: database.moblinCloud.mediaWidgetId
+        )
         return RemoteControlSettings(
             streams: streams,
+            currentStreamId: database.streams.first(where: { $0.enabled })?.id,
             scenes: scenes,
             autoSceneSwitchers: autoSceneSwitchers,
             bitratePresets: bitratePresets,
@@ -740,6 +755,12 @@ extension Model {
             srt: RemoteControlSettingsSrt(
                 connectionPrioritiesEnabled: connectionPrioritiesEnabled,
                 connectionPriorities: connectionPriorities
+            ),
+            moblinCloud: tips,
+            tips: tips,
+            zoomPresets: RemoteControlSettingsZoomPresets(
+                front: makeRemoteControlZoomPresets(presets: database.zoom.front),
+                back: makeRemoteControlZoomPresets(presets: database.zoom.back)
             )
         )
     }
@@ -786,7 +807,16 @@ extension Model {
         }
     }
 
+    func remoteControlSetPreviewStream(on: Bool) {
+        if on {
+            startPreviewStream()
+        } else {
+            stopPreviewStream()
+        }
+    }
+
     func remoteControlSetZoom(x: Float) {
+        remoteControlSentState.zoom = nil
         setZoomX(x: x, rate: database.zoom.speed)
     }
 
@@ -891,12 +921,13 @@ extension Model: RemoteControlStreamerDelegate {
         remoteControlStreamerStopStats()
         setLowFpsImage()
         updateRemoteControlStatus()
-        remoteControlStateChanged(state: createRemoteControlStateChanged())
+        remoteControlStreamer?.stateChanged(state: createRemoteControlStateChanged())
     }
 
     func remoteControlStreamerDisconnected() {
         makeToast(title: String(localized: "Remote control assistant disconnected"))
         setGimbalMovement(x: 0, y: 0)
+        tally.hide()
         isRemoteControlAssistantRequestingPreview = false
         isRemoteControlAssistantRequestingStatus = false
         remoteControlStreamerStopStats()
@@ -951,12 +982,16 @@ extension Model: RemoteControlStreamerDelegate {
         remoteControlSetLive(on: on)
     }
 
+    func remoteControlStreamerShowTally(message: String, background: RgbColor, foreground: RgbColor) {
+        tally.show(message: message, background: background, foreground: foreground)
+    }
+
+    func remoteControlStreamerHideTally() {
+        tally.hide()
+    }
+
     func remoteControlStreamerSetPreviewStream(on: Bool) {
-        if on {
-            startPreviewStream()
-        } else {
-            stopPreviewStream()
-        }
+        remoteControlSetPreviewStream(on: on)
     }
 
     func remoteControlStreamerSetDebugLogging(on: Bool) {
@@ -990,6 +1025,22 @@ extension Model: RemoteControlStreamerDelegate {
 
     func remoteControlStreamerSetSrtConnectionPrioritiesEnabled(enabled: Bool) {
         remoteControlSetSrtConnectionPrioritiesEnabled(enabled: enabled)
+    }
+
+    func remoteControlStreamerSetMoblinCloudAlertsWidget(id: UUID?) {
+        remoteControlSetMoblinCloudAlertsWidget(id: id)
+    }
+
+    func remoteControlStreamerSetMoblinCloudWheelOfLuckWidget(id: UUID?) {
+        remoteControlSetMoblinCloudWheelOfLuckWidget(id: id)
+    }
+
+    func remoteControlStreamerSetMoblinCloudMediaShareWidget(id: UUID?) {
+        remoteControlSetMoblinCloudMediaShareWidget(id: id)
+    }
+
+    func remoteControlStreamerSkipMoblinCloudMediaShare() {
+        moblinCloudMediaShareEnded(reason: .skipped)
     }
 
     func remoteControlStreamerSetSrtConnectionPriority(
@@ -1049,8 +1100,12 @@ extension Model: RemoteControlStreamerDelegate {
         remoteControlMusic(command: command, onCompleted: onCompleted)
     }
 
-    func remoteControlStreamerSendMessage(text: String) {
-        let user = String(localized: "Mom")
+    func remoteControlStreamerSendMessage(name: String?, text: String) {
+        remoteControlSendMessage(name: name, text: text)
+    }
+
+    func remoteControlSendMessage(name: String?, text: String) {
+        let user = name ?? String(localized: "Mom")
         appendChatMessage(platform: nil,
                           messageId: nil,
                           displayName: user,
@@ -1081,6 +1136,10 @@ extension Model: RemoteControlStreamerDelegate {
     }
 
     func remoteControlStreamerSetRemoteSceneSettings(data: RemoteControlRemoteSceneSettings) {
+        guard data != remoteSceneSettings else {
+            return
+        }
+        remoteSceneSettings = data
         let (scenes, widgets, selectedSceneId) = data.toSettings()
         if let selectedSceneId {
             let widget = SettingsWidget(name: "")
@@ -1090,8 +1149,7 @@ extension Model: RemoteControlStreamerDelegate {
             remoteSceneWidgets = [widget] + widgets
             resetSelectedScene(changeScene: false)
         } else if !remoteSceneScenes.isEmpty {
-            remoteSceneScenes = []
-            remoteSceneWidgets = []
+            clearRemoteSceneSettingsAndData()
             resetSelectedScene(changeScene: false)
         }
     }
@@ -1114,6 +1172,7 @@ extension Model: RemoteControlStreamerDelegate {
     }
 
     func clearRemoteSceneSettingsAndData() {
+        remoteSceneSettings = nil
         remoteSceneScenes = []
         remoteSceneWidgets = []
         remoteSceneData.textStats = nil
@@ -1133,17 +1192,13 @@ extension Model: RemoteControlStreamerDelegate {
     func remoteControlStreamerStartStats(filter: RemoteControlStartStatsFilter?) {
         isRemoteControlAssistantRequestingStats = true
         remoteControlAssistantRequestingStatsFilter = filter ?? remoteControlStartStatsFilterAllEnabled
-        startWeatherManager()
-        startGeographyManager()
-        startGForceManager()
+        startTextVariableManagers()
     }
 
     func remoteControlStreamerStopStats() {
         isRemoteControlAssistantRequestingStats = false
         remoteControlAssistantRequestingStatsFilter = RemoteControlStartStatsFilter()
-        startWeatherManager()
-        startGeographyManager()
-        startGForceManager()
+        startTextVariableManagers()
     }
 
     func remoteControlStreamerStartMacro(id: UUID) {
@@ -1241,7 +1296,7 @@ extension Model: RemoteControlStreamerDelegate {
     }
 
     func remoteControlStreamerSetFilter(filter: RemoteControlFilter, on: Bool) {
-        handleRemoteControlSetFilter(filter: filter, on: on)
+        remoteControlSetFilter(filter: filter, on: on)
     }
 
     func remoteControlStreamerTriggerReaction(reaction: RemoteControlReaction) {
@@ -1277,6 +1332,90 @@ extension Model: RemoteControlStreamerDelegate {
             onCompleted($0)
         }
     }
+
+    func remoteControlStreamerGetScenes() -> [SettingsScene] {
+        remoteControlGetScenes()
+    }
+
+    func remoteControlStreamerGetWidgets(secrets: Bool) -> [SettingsWidget] {
+        remoteControlGetWidgets(secrets: secrets)
+    }
+
+    func remoteControlStreamerCreateScene(scene: SettingsScene) -> Bool {
+        remoteControlCreateScene(scene: scene)
+    }
+
+    func remoteControlStreamerUpdateScene(scene: SettingsScene) -> Bool {
+        remoteControlUpdateScene(scene: scene)
+    }
+
+    func remoteControlStreamerDeleteScene(id: UUID) -> Bool {
+        remoteControlDeleteScene(id: id)
+    }
+
+    func remoteControlStreamerGetStream(id: UUID, secrets: Bool) -> SettingsStream? {
+        remoteControlGetStream(id: id, secrets: secrets)
+    }
+
+    func remoteControlStreamerCreateStream(stream: SettingsStream, secrets: Bool) -> Bool {
+        remoteControlCreateStream(stream: stream, secrets: secrets)
+    }
+
+    func remoteControlStreamerUpdateStream(stream: SettingsStream, secrets: Bool) -> Bool {
+        remoteControlUpdateStream(stream: stream, secrets: secrets)
+    }
+
+    func remoteControlStreamerDeleteStream(id: UUID) -> Bool {
+        remoteControlDeleteStream(id: id)
+    }
+
+    func remoteControlStreamerGetChat(secrets: Bool) -> SettingsChat? {
+        remoteControlGetChat(secrets: secrets)
+    }
+
+    func remoteControlStreamerUpdateChat(chat: SettingsChat, secrets: Bool) -> Bool {
+        remoteControlUpdateChat(chat: chat, secrets: secrets)
+    }
+
+    func remoteControlStreamerGetMacros() -> [SettingsMacrosMacro]? {
+        remoteControlGetMacros()
+    }
+
+    func remoteControlStreamerUpdateMacros(macros: [SettingsMacrosMacro]) -> Bool {
+        remoteControlUpdateMacros(macros: macros)
+    }
+
+    func remoteControlStreamerCreateWidget(widget: SettingsWidget, sceneIds: [UUID], secrets: Bool) -> Bool {
+        remoteControlCreateWidget(widget: widget, sceneIds: sceneIds, secrets: secrets)
+    }
+
+    func remoteControlStreamerUpdateWidget(widget: SettingsWidget, secrets: Bool) -> Bool {
+        remoteControlUpdateWidget(widget: widget, secrets: secrets)
+    }
+
+    func remoteControlStreamerDeleteWidget(id: UUID) -> Bool {
+        remoteControlDeleteWidget(id: id)
+    }
+
+    func remoteControlStreamerGetAlertsMediaGallery() -> SettingsAlertsMediaGallery {
+        remoteControlGetAlertsMediaGallery()
+    }
+
+    func remoteControlStreamerGetVideoSources() -> [RemoteControlVideoSource] {
+        remoteControlGetVideoSources()
+    }
+
+    func remoteControlStreamerGetEditorOptions() -> RemoteControlEditorOptions {
+        remoteControlGetEditorOptions()
+    }
+
+    func remoteControlStreamerSetScoreboardPlayers(players: [SettingsWidgetScoreboardPlayer]) -> Bool {
+        remoteControlSetScoreboardPlayers(players: players)
+    }
+
+    func remoteControlStreamerGetVideoSourceSnapshot(id: UUID, onCompleted: @escaping (Data?) -> Void) {
+        remoteControlGetVideoSourceSnapshot(id: id, onCompleted: onCompleted)
+    }
 }
 
 extension Model: RemoteControlAssistantDelegate {
@@ -1301,7 +1440,7 @@ extension Model: RemoteControlAssistantDelegate {
         updateRemoteControlStatus()
     }
 
-    func remoteControlAssistantStateChanged(state: RemoteControlAssistantStreamerState) {
+    func remoteControlAssistantStateChanged(state: RemoteControlState) {
         if let scene = state.scene {
             remoteControlAssistantStreamerState.scene = scene
             remoteControl.scene = scene
@@ -1318,9 +1457,9 @@ extension Model: RemoteControlAssistantDelegate {
             remoteControlAssistantStreamerState.bitrate = bitrate
             remoteControl.bitrate = bitrate
         }
-        if let zoomPresets = state.zoomPresets {
-            remoteControlAssistantStreamerState.zoomPresets = zoomPresets
-            remoteControl.zoomPresets = zoomPresets
+        if let zoomCamera = state.zoomCamera {
+            remoteControlAssistantStreamerState.zoomCamera = zoomCamera
+            updateRemoteControlAssistantZoomPresets()
         }
         if let gimbalPresets = state.gimbalPresets {
             remoteControlAssistantStreamerState.gimbalPresets = gimbalPresets
@@ -1407,7 +1546,12 @@ extension Model: RemoteControlAssistantDelegate {
     }
 
     func remoteControlAssistantPreview(preview: Data) {
-        remoteControl.preview = UIImage(data: preview)
+        previewQueue.async {
+            let image = UIImage(data: preview)?.preparingForDisplay()
+            DispatchQueue.main.async {
+                self.remoteControl.preview.image = image
+            }
+        }
         if isWatchRemoteControl() {
             sendPreviewToWatch(image: preview)
         }
@@ -1436,6 +1580,7 @@ extension Model: RemoteControlAssistantDelegate {
 extension Model: RemoteControlWebDelegate {
     func remoteControlWebDisconnected() {
         setGimbalMovement(x: 0, y: 0)
+        tally.hide()
     }
 
     func remoteControlWebConnected() {
@@ -1477,6 +1622,14 @@ extension Model: RemoteControlWebDelegate {
 
     func remoteControlWebSetLive(on: Bool) {
         remoteControlStreamerSetLive(on: on)
+    }
+
+    func remoteControlWebShowTally(message: String, background: RgbColor, foreground: RgbColor) {
+        remoteControlStreamerShowTally(message: message, background: background, foreground: foreground)
+    }
+
+    func remoteControlWebHideTally() {
+        remoteControlStreamerHideTally()
     }
 
     func remoteControlWebSetPreviewStream(on: Bool) {
@@ -1572,7 +1725,7 @@ extension Model: RemoteControlWebDelegate {
     }
 
     func remoteControlWebSetFilter(filter: RemoteControlFilter, on: Bool) {
-        handleRemoteControlSetFilter(filter: filter, on: on)
+        remoteControlSetFilter(filter: filter, on: on)
     }
 
     func remoteControlWebTriggerReaction(reaction: RemoteControlReaction) {

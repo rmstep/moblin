@@ -73,6 +73,7 @@ enum SettingsControllerFunction: String, Codable, CaseIterable {
     case widget = "Widget"
     case macro = "Macro"
     case streamDeckLayout = "Stream deck layout"
+    case playSound = "Play sound"
     case instantReplay = "Instant replay"
     case instantReplay1 = "Instant replay 1"
     case instantReplay2 = "Instant replay 2"
@@ -139,6 +140,8 @@ enum SettingsControllerFunction: String, Codable, CaseIterable {
             String(localized: "Macro")
         case .streamDeckLayout:
             String(localized: "Stream Deck layout")
+        case .playSound:
+            String(localized: "Play sound")
         case .instantReplay:
             String(localized: "Instant replay")
         case .instantReplay1:
@@ -258,6 +261,8 @@ enum SettingsControllerFunction: String, Codable, CaseIterable {
             .general
         case .streamDeckLayout:
             .general
+        case .playSound:
+            .general
         case .instantReplay, .instantReplay1, .instantReplay2, .instantReplay3, .instantReplay4, .saveReplay:
             .general
         case .stopReplay:
@@ -305,6 +310,7 @@ struct SettingsControllerFunctionData {
     var gimbalMotion: SettingsGimbalMotion = .kapow
     var macroId: UUID?
     var streamDeckLayoutId: UUID?
+    var soundId: UUID?
 }
 
 class SettingsGameControllerButton: Codable, Identifiable, ObservableObject {
@@ -317,7 +323,6 @@ class SettingsGameControllerButton: Codable, Identifiable, ObservableObject {
     init() {}
 
     enum CodingKeys: CodingKey {
-        case id
         case name
         case text
         case function
@@ -327,25 +332,36 @@ class SettingsGameControllerButton: Codable, Identifiable, ObservableObject {
         case gimbalMotion
         case macroId
         case streamDeckLayoutId
+        case soundId
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(.id, id)
         try container.encode(.name, name)
         try container.encode(.text, text)
         try container.encode(.function, function)
-        try container.encode(.sceneId, functionData.sceneId)
-        try container.encode(.widgetId, functionData.widgetId)
-        try container.encode(.gimbalPresetId, functionData.gimbalPresetId)
-        try container.encode(.gimbalMotion, functionData.gimbalMotion)
-        try container.encode(.macroId, functionData.macroId)
-        try container.encode(.streamDeckLayoutId, functionData.streamDeckLayoutId)
+        switch function {
+        case .scene:
+            try container.encode(.sceneId, functionData.sceneId)
+        case .widget:
+            try container.encode(.widgetId, functionData.widgetId)
+        case .gimbalPreset:
+            try container.encode(.gimbalPresetId, functionData.gimbalPresetId)
+        case .gimbalAnimate:
+            try container.encode(.gimbalMotion, functionData.gimbalMotion)
+        case .macro:
+            try container.encode(.macroId, functionData.macroId)
+        case .streamDeckLayout:
+            try container.encode(.streamDeckLayoutId, functionData.streamDeckLayoutId)
+        case .playSound:
+            try container.encode(.soundId, functionData.soundId)
+        default:
+            break
+        }
     }
 
     required init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = container.decode(.id, UUID.self, .init())
         name = container.decode(.name, String.self, "")
         text = container.decode(.text, String.self, "")
         function = container.decode(.function, SettingsControllerFunction.self, .unused)
@@ -355,6 +371,7 @@ class SettingsGameControllerButton: Codable, Identifiable, ObservableObject {
         functionData.gimbalMotion = container.decode(.gimbalMotion, SettingsGimbalMotion.self, .kapow)
         functionData.macroId = container.decode(.macroId, UUID?.self, nil)
         functionData.streamDeckLayoutId = container.decode(.streamDeckLayoutId, UUID?.self, nil)
+        functionData.soundId = container.decode(.soundId, UUID?.self, nil)
     }
 }
 

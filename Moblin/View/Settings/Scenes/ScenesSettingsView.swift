@@ -12,27 +12,21 @@ private struct SceneItemView: View {
     }
 
     private func delete() {
-        let deletedCurrentScene = model.getSelectedScene() === scene
-        database.scenes.removeAll { $0 === scene }
-        if deletedCurrentScene {
-            model.resetSelectedScene()
-        }
+        model.deleteScene(scene: scene)
     }
 
     var body: some View {
         NavigationLink {
             SceneSettingsView(database: model.database, scene: scene)
         } label: {
-            HStack {
-                DraggableItemPrefixView()
-                Toggle(scene.name, isOn: $scene.enabled)
-                    .onChange(of: scene.enabled) { _ in
-                        if model.getSelectedScene() === scene {
-                            model.resetSelectedScene()
-                        } else {
-                            model.sceneSelector.sceneIndex += 0
+            Toggle(isOn: $scene.enabled) {
+                HStack {
+                    DraggableItemPrefixView()
+                        .onChange(of: scene.enabled) { _ in
+                            model.sceneEnabledChanged(scene: scene)
                         }
-                    }
+                    Text(scene.name)
+                }
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -57,7 +51,9 @@ private struct SceneItemView: View {
 }
 
 private struct ScenesListView: View {
+    @EnvironmentObject var model: Model
     @ObservedObject var database: Database
+    @State private var presentingCreateWizard = false
 
     var body: some View {
         Section {
@@ -70,9 +66,13 @@ private struct ScenesListView: View {
                 }
             }
             CreateButtonView {
-                let name = makeUniqueName(name: SettingsScene.baseName, existingNames: database.scenes)
-                let scene = SettingsScene(name: name)
-                database.scenes.append(scene)
+                model.createSceneWizard.reset()
+                presentingCreateWizard = true
+            }
+            .sheet(isPresented: $presentingCreateWizard) {
+                SceneWizardSheetView(model: model,
+                                     database: database,
+                                     presentingCreateWizard: $presentingCreateWizard)
             }
         } header: {
             Text("Scenes")
@@ -205,6 +205,18 @@ private struct GraphicsView: View {
     }
 }
 
+struct OpenSceneEditorButtonView: View {
+    let model: Model
+
+    var body: some View {
+        Section {
+            TextButtonView("Scene editor") {
+                model.presentingSceneEditor = true
+            }
+        }
+    }
+}
+
 struct SceneNameView: View {
     @ObservedObject var scene: SettingsScene
 
@@ -214,11 +226,13 @@ struct SceneNameView: View {
 }
 
 struct ScenesSettingsView: View {
+    let model: Model
     @ObservedObject var database: Database
 
     var body: some View {
         Form {
             ScenesListView(database: database)
+            OpenSceneEditorButtonView(model: model)
             WidgetsSettingsView(database: database)
             if database.showAllSettings {
                 SceneSwitching(database: database, debug: database.debug)

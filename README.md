@@ -16,6 +16,8 @@ Website: https://moblin.app
 
 Discord: https://discord.moblin.app
 
+Merch shop: https://shop.moblin.app
+
 Github: https://github.com/eerimoq/moblin
 
 TestFlight: https://testflight.apple.com/join/PDpxEaGh
@@ -31,7 +33,8 @@ Privacy policy: https://eerimoq.github.io/moblin/privacy-policy/en.html
 - Mobcam. Use the phone as a low latency webcam over USB.
   - Streams to a computer, for example as a camera source in OBS
     Studio using the
-    [Mobcam OBS Plugin](https://github.com/eerimoq/mobcam/tree/main/crates/obs-plugin#mobcam-obs-plugin).
+    [Mobcam OBS Plugin](https://github.com/eerimoq/mobcam/tree/main/crates/obs-plugin#mobcam-obs-plugin),
+    or as a Mobcam client ingest in Moblin on a Mac.
 - H.264/AVC and H.265/HEVC video codecs.
 - Up to 4K resolution and 60 FPS. Use 120 FPS at your own risk.
 - SRTLA and RIST.
@@ -169,7 +172,8 @@ Privacy policy: https://eerimoq.github.io/moblin/privacy-policy/en.html
 - Make phone screen black by pressing a button.
 - Stealth mode. Show a custom image instead of the app.
 - Supports UVC (USB-C) cameras on iPad.
-- Basic support for Mac.
+- Basic support for Mac. Download the installer from the
+  [releases page](https://github.com/eerimoq/moblin/releases).
   - Menu bar icon showing when live and when recording, with a menu to
     start and stop the stream and the recording.
 - Video effects.
@@ -484,12 +488,6 @@ Topics to subscribe to are defined by `SubscribeTopic` in
 
 Messages passed to `onmessage` are defined by `Message` in
 [BrowserEffectServer.swift](https://github.com/eerimoq/moblin/blob/main/Moblin/VideoEffects/Browser/BrowserEffectServer.swift).
-
-# Similar software
-
-- https://irlpro.app/
-- Twitch app.
-- https://softvelum.com/larix/ios/
 
 # Development environment setup
 

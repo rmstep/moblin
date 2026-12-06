@@ -6,7 +6,7 @@ Install Python dependencies and various tools. You might have to add ffmpeg to P
 
 ```bash
 pip install -r requirements.txt
-brew install mediamtx ffmpeg-full qrtool ltc-tools
+brew install mediamtx ffmpeg-full qrtool ltc-tools tesseract
 ```
 
 # Configuration
@@ -60,6 +60,22 @@ and the report are still done, and the exit code tells if the test passed.
 ```bash
 python -m tests.watch grid
 ```
+
+# Profile GPU usage
+
+Measures the GPU time and the number of render passes Moblin uses for a scene with an RTMP
+ingest as video source and a number of image and video source widgets. Instruments launches
+the app on a USB connected device and records a Metal System Trace, so the device must be
+unlocked. Find the UDID with `xcrun devicectl list devices`.
+
+```bash
+just test-gpu-profile --device ipadair --udid 00008132-0009115136C3401C
+just test-gpu-profile --device ipadair --udid 00008132-0009115136C3401C --graphics-implementation metalPetal
+just test-gpu-profile --device ipadair --udid 00008132-0009115136C3401C --image-widgets 1 --video-source-widgets 0
+```
+
+The GPU time varies a lot between runs of the same build. Compare the means of several runs.
+The number of encoders per second, that is, render passes, is exact.
 
 # Packet loss
 

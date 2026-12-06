@@ -21,6 +21,7 @@ class CreateStreamWizard: ObservableObject {
     var kickAccessToken = ""
     var kickLoggedIn: Bool = false
     let youTubeStream = SettingsStream(name: "")
+    let doinkStream = SettingsStream(name: "")
     @Published var presenting = false
     @Published var presentingSetup = false
     @Published var showTwitchAuth = false
@@ -189,10 +190,10 @@ extension Model {
                     paramName: "snapshot",
                     fileName: "snapshot.jpg",
                     image: image,
-                    message: stream.goLiveNotificationDiscordMessage)
-        { _ in
-            onCompleted()
-        }
+                    message: stream.goLiveNotificationDiscordMessage,
+                    onCompleted: { _ in
+                        onCompleted()
+                    })
     }
 
     func startNetStream() {
@@ -243,7 +244,8 @@ extension Model {
             packetPadding: database.debug.packetPadding,
             networkInterfaceNames: database.networkInterfaceNames,
             connectionPriorities: srt.connectionPriorities,
-            dnsLookupStrategy: srt.dnsLookupStrategy
+            dnsLookupStrategy: srt.dnsLookupStrategy,
+            srtlaImplementation: srt.srtlaImplementation
         )
         updateAdaptiveBitrateSrt(srt: srt)
     }
@@ -327,6 +329,7 @@ extension Model {
             ostream.enabled = false
         }
         currentStreamId = stream.id
+        updateIsPortrait()
         updateOrientationLock()
         updateStatusStreamText()
         reloadCameraLevel()
@@ -565,12 +568,15 @@ extension Model {
         updateStreamUptime(now: .now)
     }
 
-    private func onDisconnected(reason: String) {
+    private func onDisconnected(reason: String, cause: String? = nil) {
         guard streaming else {
             return
         }
         logger.info("stream: Disconnected with reason: \(reason)")
-        let subTitle = String(localized: "Attempting again in 5 seconds.")
+        var subTitle = String(localized: "Attempting again in 5 seconds.")
+        if let cause {
+            subTitle = "\(cause)\n\(subTitle)"
+        }
         if streamState == .connected {
             streamTotalBytes += UInt64(media.streamTotal())
             makeFffffToast(subTitle: subTitle)
@@ -695,6 +701,7 @@ extension Model {
         }
         sendPreviewToRemoteControlAssistant(preview: image)
         sendPreviewToRemoteControlWeb(preview: image)
+        sendPreviewToMoblinCloud(preview: image)
     }
 
     private func handleEncoderResolutionChanged(resolution: CGSize) {
@@ -723,7 +730,9 @@ extension Model {
             isNetwork = true
         } else if getWhepStream(id: cameraId) != nil {
             isNetwork = true
-        } else if cameraId == screenCaptureCameraId, !isMac() {
+        } else if getMobcamStream(id: cameraId) != nil {
+            isNetwork = true
+        } else if cameraId == defaultScreenCaptureCameraId, !isMac() {
             isNetwork = true
         }
         if isNetwork {
@@ -750,7 +759,9 @@ extension Model {
             isNetwork = true
         } else if getWhepStream(id: cameraId) != nil {
             isNetwork = true
-        } else if cameraId == screenCaptureCameraId, !isMac() {
+        } else if getMobcamStream(id: cameraId) != nil {
+            isNetwork = true
+        } else if cameraId == defaultScreenCaptureCameraId, !isMac() {
             isNetwork = true
         }
         if isNetwork {
@@ -796,7 +807,7 @@ extension Model {
         if isWatchLocal() {
             sendIsLiveToWatch(isLive: isLive)
         }
-        remoteControlStateChanged(state: RemoteControlAssistantStreamerState(streaming: isLive))
+        remoteControlStateChanged(state: RemoteControlState(streaming: isLive))
     }
 
     func setStreamFps(fps: Int? = nil) {
@@ -834,7 +845,7 @@ extension Model {
         guard let preset = getBitratePresetByBitrate(bitrate: bitrate) else {
             return
         }
-        remoteControlStateChanged(state: RemoteControlAssistantStreamerState(bitrate: preset.id))
+        remoteControlStateChanged(state: RemoteControlState(bitrate: preset.id))
     }
 
     private func getBitrate() -> UInt32 {
@@ -935,9 +946,9 @@ extension Model: MediaDelegate {
         }
     }
 
-    nonisolated func mediaOnRtmpDisconnected(_ message: String) {
+    nonisolated func mediaOnRtmpDisconnected(_ reason: RtmpDisconnectReason) {
         DispatchQueue.main.async {
-            self.onDisconnected(reason: "RTMP disconnected with message \(message)")
+            self.onDisconnected(reason: "RTMP disconnected with reason \(reason)", cause: reason.toString())
         }
     }
 
@@ -1025,6 +1036,13 @@ extension Model: MediaDelegate {
     nonisolated func mediaOnBufferedVideoRemoved(cameraId: UUID) {
         DispatchQueue.main.async {
             self.handleBufferedVideoRemoved(cameraId: cameraId)
+            self.sceneEditorVideoSourceSizeChanged(videoSourceId: cameraId, size: nil)
+        }
+    }
+
+    nonisolated func mediaOnBufferedVideoSize(cameraId: UUID, size: CGSize) {
+        DispatchQueue.main.async {
+            self.sceneEditorVideoSourceSizeChanged(videoSourceId: cameraId, size: size)
         }
     }
 

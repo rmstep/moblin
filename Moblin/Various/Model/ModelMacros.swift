@@ -118,7 +118,7 @@ extension Model {
 
     func remoteControlMacrosStateChanged() {
         remoteControlStateChanged(
-            state: RemoteControlAssistantStreamerState(macros: getRemoteControlMacros())
+            state: RemoteControlState(macros: getRemoteControlMacros())
         )
     }
 
@@ -141,9 +141,7 @@ extension Model {
             action.needsGeography = parts.isGeographyVariable()
             action.needsGForce = parts.isGForceVariable()
         }
-        startWeatherManager()
-        startGeographyManager()
-        startGForceManager()
+        startTextVariableManagers()
     }
 
     private func macrosTextFormatActions() -> [SettingsMacrosAction] {
@@ -241,6 +239,8 @@ extension Model {
             executeSendChatMessage(action: action, variables: macro.variables)
         case .notification:
             executeNotification(currentMacro: currentMacro, action: action, variables: macro.variables)
+        case .playSound:
+            executePlaySound(action: action)
         case .sendTwitchShoutout:
             executeSendTwitchShoutout(variables: macro.variables)
         case .delay:
@@ -339,6 +339,13 @@ extension Model {
         chatPostId += 1
         chatActivityFeed.appendMessage(post: post)
         quickButtonChatAlerts.appendMessage(post: post)
+        return true
+    }
+
+    private func executePlaySound(action: SettingsMacrosAction) -> Bool {
+        if let soundId = action.soundId {
+            playSoundBoardSound(soundId: soundId)
+        }
         return true
     }
 
@@ -470,9 +477,6 @@ extension Model {
     }
 
     private func executeReaction(action: SettingsMacrosAction) -> Bool {
-        guard #available(iOS 17, *) else {
-            return true
-        }
         triggerReaction(reaction: action.reaction)
         return true
     }

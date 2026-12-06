@@ -92,15 +92,26 @@ extension Model {
     }
 
     func getYouTubeApi(stream: SettingsStream, onCompleted: @escaping (YouTubeApi?) -> Void) {
-        getYouTubeAccesssToken(stream: stream) {
+        getYouTubeAccesssToken(stream: stream) { [weak self] in
             guard let accessToken = $0 else {
                 onCompleted(nil)
                 return
             }
             let youTubeApi = YouTubeApi(accessToken: accessToken)
-            youTubeApi.delegate = self
+            youTubeApi.onUnauthorized = { [weak self] in
+                self?.youTubeApiUnauthorized(stream: stream)
+            }
             onCompleted(youTubeApi)
         }
+    }
+
+    private func youTubeApiUnauthorized(stream: SettingsStream) {
+        guard stream.isYouTubeAuthorized() else {
+            return
+        }
+        stream.youTubeAuthState = nil
+        removeYouTubeAuthStateInKeychain(streamId: stream.id)
+        makeNotLoggedInToToast(platform: .youTube)
     }
 
     func startFetchingYouTubeChatVideoId() {
@@ -204,7 +215,7 @@ extension Model {
     }
 
     func updateYouTubeStream(monotonicNow: ContinuousClock.Instant) {
-        guard isLive, isYouTubeViewersConfigured() else {
+        guard isYouTubeViewersConfigured() else {
             youTubePlatformStatus = .unknown
             return
         }
@@ -305,17 +316,6 @@ extension Model {
                 }
             }
         }
-    }
-}
-
-extension Model: YouTubeApiDelegate {
-    func youTubeApiUnauthorized() {
-        guard stream.isYouTubeAuthorized() else {
-            return
-        }
-        stream.youTubeAuthState = nil
-        removeYouTubeAuthStateInKeychain(streamId: stream.id)
-        makeNotLoggedInToToast(platform: .youTube)
     }
 }
 

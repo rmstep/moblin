@@ -31,8 +31,9 @@ private func makeBitmapContext(width: Int, height: Int) -> CGContext? {
               height: height,
               bitsPerComponent: 8,
               bytesPerRow: 0,
-              space: CGColorSpaceCreateDeviceRGB(),
-              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little
+                  .rawValue)
 }
 
 @MainActor
@@ -210,9 +211,8 @@ private class AnimatedEmote {
 }
 
 @MainActor
-class EmotesPlayer: NSObject, ObservableObject {
+class EmotesPlayer: NSObject {
     static let shared = EmotesPlayer()
-    @Published private(set) var sizesVersion = 0
     private var emotes: [EmoteKey: AnimatedEmote] = [:]
     private var animatingEmotes: [EmoteKey: AnimatedEmote] = [:]
     private var framesBytes = 0
@@ -224,18 +224,20 @@ class EmotesPlayer: NSObject, ObservableObject {
     private var failedUrls: [URL: ContinuousClock.Instant] = [:]
     private var displayLink: CADisplayLink?
 
-    func size(source: ChatImageSource) -> CGSize? {
+    func size(source: ChatImageSource, onLoaded: @escaping () -> Void) -> CGSize? {
         if let size = sizes[source] {
             return size
         }
         var loading = true
         load(source: source) { [weak self] image in
-            guard let self, sizes[source] == nil else {
+            guard let self else {
                 return
             }
-            sizes[source] = image.size
+            if sizes[source] == nil {
+                sizes[source] = image.size
+            }
             if !loading {
-                sizesVersion += 1
+                onLoaded()
             }
         }
         loading = false
@@ -416,6 +418,8 @@ class EmotesPlayer: NSObject, ObservableObject {
 
 class EmoteUiView: UIView {
     var onLoaded: (() -> Void)?
+    var onFrame: (() -> Void)?
+    var imageScale: CGFloat?
     private var source: ChatImageSource?
     private var animated = true
     private var borderColor: UIColor?
@@ -459,7 +463,17 @@ class EmoteUiView: UIView {
 
     fileprivate func setFrame(image: CGImage?) {
         contentLayer.contents = image
-        if image != nil, !loaded {
+        guard let image else {
+            return
+        }
+        let scale = pixelScale()
+        contentLayer.frame = CGRect(x: 0,
+                                    y: 0,
+                                    width: CGFloat(image.width) / scale,
+                                    height: CGFloat(image.height) / scale)
+        if loaded {
+            onFrame?()
+        } else {
             loaded = true
             onLoaded?()
         }
@@ -467,8 +481,11 @@ class EmoteUiView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        contentLayer.frame = bounds
         updateKey()
+    }
+
+    private func pixelScale() -> CGFloat {
+        imageScale ?? (traitCollection.displayScale > 0 ? traitCollection.displayScale : 1)
     }
 
     private func updateKey() {
@@ -477,7 +494,7 @@ class EmoteUiView: UIView {
             setFrame(image: nil)
             return
         }
-        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 1
+        let scale = pixelScale()
         let height = Int((bounds.height * scale).rounded())
         guard height > 0 else {
             return

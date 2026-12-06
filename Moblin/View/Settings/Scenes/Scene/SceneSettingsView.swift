@@ -12,7 +12,7 @@ private struct VideoStabilizationView: View {
             }
         }
         .onChange(of: scene.videoStabilizationMode) { _ in
-            model.sceneUpdated(attachCamera: true, updateRemoteScene: false)
+            model.sceneVideoSourceSettingsChanged()
         }
     }
 }
@@ -24,9 +24,7 @@ private struct MicView: View {
 
     private func onMicChange(micId: String) {
         scene.micId = micId
-        if model.getSelectedScene() === scene {
-            model.switchMicIfNeededAfterSceneSwitch()
-        }
+        model.sceneMicChanged(scene: scene)
     }
 
     var body: some View {
@@ -60,30 +58,21 @@ private struct SceneWidgetView: View {
     let sceneWidget: SettingsSceneWidget
 
     var body: some View {
-        if let widget = database.widgets.first(where: { $0.id == sceneWidget.widgetId }) {
-            NavigationLink {
-                SceneWidgetSettingsView(
-                    model: model,
-                    database: database,
-                    sceneWidget: sceneWidget,
-                    widget: widget
-                )
-            } label: {
-                Toggle(isOn: Binding(get: {
-                    widget.enabled
-                }, set: { value in
-                    widget.enabled = value
-                    model.sceneUpdated(attachCamera: model.isCaptureDeviceWidget(widget: widget))
-                })) {
+        if let widget = database.findWidget(id: sceneWidget.widgetId) {
+            Toggle(isOn: Binding(get: {
+                widget.enabled
+            }, set: { value in
+                widget.enabled = value
+                model.widgetEnabledChanged(widget: widget)
+            })) {
+                HStack {
+                    DraggableItemPrefixView()
                     HStack {
-                        DraggableItemPrefixView()
-                        HStack {
-                            Text("")
-                            Image(systemName: widget.image())
-                            Text(widget.name)
-                        }
-                        Spacer()
+                        Text("")
+                        Image(systemName: widget.image())
+                        Text(widget.name)
                     }
+                    Spacer()
                 }
             }
         }
@@ -102,8 +91,8 @@ private struct VideoSourceView: View {
     @State private var presentingScreenCaptureAlert = false
 
     private func onCameraChange(cameraId: String) {
-        scene.updateCameraId(settingsCameraId: model.cameraIdToSettingsCameraId(cameraId: cameraId))
-        model.sceneUpdated(attachCamera: true, updateRemoteScene: false)
+        model.sceneSetCamera(scene: scene,
+                             settingsCameraId: model.cameraIdToSettingsCameraId(cameraId: cameraId))
         #if !targetEnvironment(macCatalyst)
         if model.isScreenCaptureCamera(cameraId: cameraId) {
             presentingScreenCaptureAlert = true
@@ -114,7 +103,8 @@ private struct VideoSourceView: View {
     var body: some View {
         Section {
             NavigationLink {
-                InlinePickerView(
+                VideoSourcePickerView(
+                    model: model,
                     title: "Name",
                     onChange: onCameraChange,
                     footers: [
@@ -157,16 +147,16 @@ private struct VideoSourceView: View {
                 if scene.videoSource.cameraPosition != .none {
                     VideoSourceRotationView(selectedRotation: $scene.videoSourceRotation)
                         .onChange(of: scene.videoSourceRotation) { _ in
-                            model.sceneUpdated(updateRemoteScene: false)
+                            model.sceneVideoSourceRotationChanged()
                         }
                 }
                 Toggle("Mirror", isOn: $scene.mirror)
                     .onChange(of: scene.mirror) { _ in
-                        model.sceneUpdated(attachCamera: true, updateRemoteScene: false)
+                        model.sceneVideoSourceSettingsChanged()
                     }
                 Toggle("Override video stabilization", isOn: $scene.overrideVideoStabilizationMode)
                     .onChange(of: scene.overrideVideoStabilizationMode) { _ in
-                        model.sceneUpdated(attachCamera: true, updateRemoteScene: false)
+                        model.sceneVideoSourceSettingsChanged()
                     }
                 if scene.overrideVideoStabilizationMode {
                     VideoStabilizationView(model: model, scene: scene)
@@ -174,7 +164,7 @@ private struct VideoSourceView: View {
                 if scene.videoSource.cameraPosition != .none {
                     Toggle("Fill frame", isOn: $scene.fillFrame)
                         .onChange(of: scene.fillFrame) { _ in
-                            model.sceneUpdated(attachCamera: true, updateRemoteScene: false)
+                            model.sceneVideoSourceSettingsChanged()
                         }
                 }
             }
@@ -207,9 +197,7 @@ private struct QuickSwitchGroupView: View {
                 }
             }
             .onChange(of: scene.quickSwitchGroup) { _ in
-                if model.getSelectedScene() === scene {
-                    model.resetSelectedScene(changeScene: false, attachCamera: true)
-                }
+                model.sceneQuickSwitchGroupChanged(scene: scene)
             }
         } footer: {
             VStack(alignment: .leading) {
@@ -231,12 +219,12 @@ private struct SceneColorView: View {
         Section {
             RgbColorPickerView(title: "Background", color: $scene.backgroundColorColor, opacity: true) {
                 scene.backgroundColor = $0
-                model.sceneSelector.objectWillChange.send()
+                model.sceneBackgroundColorChanged()
             }
             TextButtonView("Reset") {
                 scene.backgroundColor = defaultSegmentedPickerSelectedColor
                 scene.backgroundColorColor = scene.backgroundColor.color()
-                model.sceneSelector.objectWillChange.send()
+                model.sceneBackgroundColorChanged()
             }
         } header: {
             Text("Color")
@@ -278,14 +266,15 @@ private struct WidgetsView: View {
     @ObservedObject var database: Database
     @ObservedObject var scene: SettingsScene
     @State private var presentingAddWidget = false
+    @State private var presentingCreateWizard = false
 
     private var widgets: [SettingsWidget] {
-        database.widgets
+        model.addableWidgets(scene: scene)
     }
 
     private func deleteSceneWidget(at offsets: IndexSet) {
         var attachCamera = false
-        if scene.id == model.getSelectedScene()?.id {
+        if model.isSceneShownInSelectedScene(scene: scene) {
             for offset in offsets {
                 if let widget = model.findWidget(id: scene.widgets[offset].widgetId) {
                     attachCamera = model.isCaptureDeviceWidget(widget: widget)
@@ -341,25 +330,21 @@ private struct WidgetsView: View {
                 .padding(5)
                 .presentationCompactAdaptation(.none)
             }
+            CreateButtonView {
+                model.createWidgetWizard.reset(scene: scene)
+                presentingCreateWizard = true
+            }
+            .sheet(isPresented: $presentingCreateWizard) {
+                WidgetWizardSheetView(model: model,
+                                      database: database,
+                                      presentingCreateWizard: $presentingCreateWizard)
+            }
         } header: {
             Text("Widgets")
         } footer: {
             VStack(alignment: .leading) {
                 SwipeLeftToRemoveHelpView(kind: String(localized: "a widget"))
             }
-        }
-    }
-}
-
-struct SceneShortcutView: View {
-    let database: Database
-    let scene: SettingsScene
-
-    var body: some View {
-        NavigationLink {
-            SceneSettingsView(database: database, scene: scene)
-        } label: {
-            Text("Scene")
         }
     }
 }
@@ -372,11 +357,12 @@ struct SceneSettingsView: View {
     var body: some View {
         Form {
             NameEditView(name: $scene.name, existingNames: database.scenes)
+            WidgetsView(database: database, scene: scene)
             VideoSourceView(database: database, scene: scene, videoSources: model.videoSources)
             QuickSwitchGroupView(database: database, scene: scene)
             SceneMicView(model: model, database: database, scene: scene)
-            WidgetsView(database: database, scene: scene)
             SceneColorView(model: model, scene: scene)
+            FeatureVideosSectionView(videos: [.widgetPositioning])
         }
         .navigationTitle("Scene")
     }

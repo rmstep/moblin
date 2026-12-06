@@ -524,9 +524,7 @@ extension Model {
             customCommand.needsGeography = parts.isGeographyVariable()
             customCommand.needsGForce = parts.isGForceVariable()
         }
-        startWeatherManager()
-        startGeographyManager()
-        startGForceManager()
+        startTextVariableManagers()
     }
 
     private func handleChatBotMessageCustom(command: ChatBotCommand) {
@@ -660,8 +658,7 @@ extension Model {
 
     @MainActor
     private func handleChatBotMessageReaction(command: ChatBotCommand) {
-        guard #available(iOS 17, *),
-              let reaction = command.popFirstArgument(ChatBotReactionArgument.self),
+        guard let reaction = command.popFirstArgument(ChatBotReactionArgument.self),
               let reaction = SettingsReaction(value: reaction.rawValue)
         else {
             return
@@ -674,16 +671,25 @@ extension Model {
         }
     }
 
-    @available(iOS 17, *)
     func triggerReaction(reaction: SettingsReaction) {
-        if let reaction = reaction.toSystem() {
+        if #available(iOS 17, *), let reaction = reaction.toSystem() {
             triggerAppleReaction(reaction: reaction)
         } else {
             switch reaction {
             case .glasses:
-                triggerGlasses()
+                reactionEffect.play(reaction: .glasses)
             case .sparkle:
-                triggerSparkle()
+                reactionEffect.play(reaction: .sparkle)
+            case .pope:
+                reactionEffect.play(reaction: .pope)
+            case .pizzaChef:
+                reactionEffect.play(reaction: .pizzaChef)
+            case .clown:
+                reactionEffect.play(reaction: .clown)
+            case .poop:
+                reactionEffect.play(reaction: .poop)
+            case .dragon:
+                reactionEffect.play(reaction: .dragon)
             default:
                 break
             }
@@ -695,9 +701,12 @@ extension Model {
         guard let scene = getSelectedScene() else {
             return
         }
-        for device in getBuiltinCameraDevices(scene: scene, sceneDevice: cameraDevice).devices
-            where device.device.availableReactionTypes.contains(reaction)
-        {
+        for device in getBuiltinCameraDevices(
+            scene: scene,
+            sceneDevice: cameraDevice,
+            resolver: makeSceneResolver()
+        )
+        .devices where device.device.availableReactionTypes.contains(reaction) {
             device.device.performEffect(for: reaction)
         }
     }

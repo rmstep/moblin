@@ -46,7 +46,17 @@ class MacZoomRamp {
 #endif
 
 @MainActor
+class ZoomLevel: ObservableObject {
+    @Published var x: Float = 1.0
+
+    func statusText() -> String {
+        String(format: "%.1f", x)
+    }
+}
+
+@MainActor
 class Zoom: ObservableObject {
+    let level = ZoomLevel()
     var xPinch: Float = 1.0
     var backX: Float = 0.5
     var frontX: Float = 0.5
@@ -60,14 +70,9 @@ class Zoom: ObservableObject {
     #endif
     @Published var backPresetId = UUID()
     @Published var frontPresetId = UUID()
-    @Published var x: Float = 1.0
     @Published var hasZoom = true
     @Published var backZoomPresets: [SettingsZoomPreset] = []
     @Published var frontZoomPresets: [SettingsZoomPreset] = []
-
-    func statusText() -> String {
-        String(format: "%.1f", x)
-    }
 }
 
 extension Model {
@@ -100,7 +105,6 @@ extension Model {
     }
 
     func setZoomX(x: Float, rate: Float? = nil, setPinch: Bool = true) {
-        clearZoomPresetId()
         if let x = setCameraZoomX(x: x, rate: rate) {
             setZoomXWhenInRange(x: x, setPinch: setPinch)
         }
@@ -117,13 +121,13 @@ extension Model {
         default:
             break
         }
-        zoom.x = x
+        zoom.level.x = x
         remoteControlZoomChanged()
         if isWatchLocal() {
             sendZoomToWatch(x: x)
         }
         if setPinch {
-            zoom.xPinch = zoom.x
+            zoom.xPinch = zoom.level.x
         }
     }
 
@@ -132,7 +136,7 @@ extension Model {
             zoom.remoteControlPending = true
             return
         }
-        remoteControlStateChanged(state: RemoteControlAssistantStreamerState(zoom: zoom.x))
+        remoteControlStateChanged(state: RemoteControlState(zoom: zoom.level.x))
         zoom.remoteControlTimerRunning = true
         zoom.remoteControlTimer.startSingleShot(timeout: 0.5) {
             self.zoom.remoteControlTimerRunning = false
@@ -168,7 +172,7 @@ extension Model {
         let x = speed > 0
             ? min(maximumX ?? cameraZoomXMaximum, cameraZoomXMaximum)
             : max(minimumX ?? cameraZoomXMinimum, cameraZoomXMinimum)
-        if (speed > 0 && zoom.x >= x) || (speed < 0 && zoom.x <= x) {
+        if (speed > 0 && zoom.level.x >= x) || (speed < 0 && zoom.level.x <= x) {
             stopZoomSpeed()
             return
         }
@@ -195,7 +199,7 @@ extension Model {
 
     private func updateZoomXFromCamera() {
         if let device = cameraDevice {
-            zoom.x = Float(device.videoZoomFactor) * cameraZoomLevelToXScale
+            zoom.level.x = Float(device.videoZoomFactor) * cameraZoomLevelToXScale
         }
     }
 
@@ -216,7 +220,7 @@ extension Model {
         }
         zoom.backPresetId = presetId
         if cameraPosition == .back {
-            remoteControlStateChanged(state: RemoteControlAssistantStreamerState(zoomPreset: presetId))
+            remoteControlStateChanged(state: RemoteControlState(zoomPreset: presetId))
             if isWatchLocal() {
                 sendZoomPresetToWatch()
             }
@@ -229,7 +233,7 @@ extension Model {
         }
         zoom.frontPresetId = presetId
         if cameraPosition == .front {
-            remoteControlStateChanged(state: RemoteControlAssistantStreamerState(zoomPreset: presetId))
+            remoteControlStateChanged(state: RemoteControlState(zoomPreset: presetId))
             if isWatchLocal() {
                 sendZoomPresetToWatch()
             }
@@ -264,18 +268,18 @@ extension Model {
     func updateFrontZoomPresets() {
         zoom.frontZoomPresets = database.zoom.front.filter { showPreset(preset: $0) }
         if cameraPosition == .front {
-            zoomPresetsMayHaveChanged()
+            activeZoomPresetsMayHaveChanged()
         }
     }
 
     func updateBackZoomPresets() {
         zoom.backZoomPresets = database.zoom.back.filter { showPreset(preset: $0) }
         if cameraPosition == .back {
-            zoomPresetsMayHaveChanged()
+            activeZoomPresetsMayHaveChanged()
         }
     }
 
-    func zoomPresetsMayHaveChanged() {
+    func activeZoomPresetsMayHaveChanged() {
         let presets: [SettingsZoomPreset] = switch cameraPosition {
         case .back:
             zoom.backZoomPresets
@@ -284,10 +288,39 @@ extension Model {
         default:
             []
         }
-        let zoomPresets = presets.map { RemoteControlZoomPreset(id: $0.id, name: $0.name) }
-        remoteControlStateChanged(state: RemoteControlAssistantStreamerState(zoomPresets: zoomPresets))
+        remoteControlStateChanged(state: RemoteControlState(
+            zoomPreset: getRemoteControlZoomPresetId(),
+            zoomCamera: makeRemoteControlZoomCamera()
+        ))
         if isWatchLocal() {
             sendZoomPresetsToWatch(presets: presets)
+        }
+    }
+
+    func makeRemoteControlZoomPresets(presets: [SettingsZoomPreset]) -> [RemoteControlZoomPreset] {
+        presets.map { RemoteControlZoomPreset(id: $0.id, name: $0.name, x: $0.x) }
+    }
+
+    func makeRemoteControlZoomCamera() -> RemoteControlZoomCamera {
+        let position: RemoteControlZoomCameraPosition = switch cameraPosition {
+        case .front:
+            .front
+        case .back:
+            .back
+        default:
+            .other
+        }
+        return RemoteControlZoomCamera(position: position, minX: cameraZoomXMinimum, maxX: cameraZoomXMaximum)
+    }
+
+    func getRemoteControlZoomPresetId() -> UUID? {
+        switch cameraPosition {
+        case .front:
+            zoom.frontPresetId
+        case .back:
+            zoom.backPresetId
+        default:
+            nil
         }
     }
 
@@ -298,20 +331,17 @@ extension Model {
     }
 
     private func updateBackZoomPresetId() {
-        if let preset = database.zoom.back.first(where: { $0.x == zoom.backX }) {
-            setBackZoomPreset(presetId: preset.id)
-        }
+        let preset = database.zoom.back.first(where: { $0.x == zoom.backX })
+        setBackZoomPreset(presetId: preset?.id ?? noBackZoomPresetId)
     }
 
     private func updateFrontZoomPresetId() {
-        if let preset = database.zoom.front.first(where: { $0.x == zoom.frontX }) {
-            setFrontZoomPreset(presetId: preset.id)
-        }
+        let preset = database.zoom.front.first(where: { $0.x == zoom.frontX })
+        setFrontZoomPreset(presetId: preset?.id ?? noFrontZoomPresetId)
     }
 
     func updateBackZoomSwitchTo() {
         if database.zoom.switchToBack.enabled {
-            clearZoomPresetId()
             zoom.backX = database.zoom.switchToBack.x
             updateBackZoomPresetId()
         }
@@ -319,7 +349,6 @@ extension Model {
 
     func updateFrontZoomSwitchTo() {
         if database.zoom.switchToFront.enabled {
-            clearZoomPresetId()
             zoom.frontX = database.zoom.switchToFront.x
             updateFrontZoomPresetId()
         }

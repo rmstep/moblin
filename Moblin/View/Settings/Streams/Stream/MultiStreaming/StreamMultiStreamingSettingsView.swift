@@ -37,6 +37,7 @@ struct StreamMultiStreamingSettingsView: View {
     @EnvironmentObject var model: Model
     @ObservedObject var stream: SettingsStream
     @ObservedObject var multiStreaming: SettingsStreamMultiStreaming
+    @State private var presentingCreate = false
 
     private func numberOfEnabledDestinations() -> String {
         let count = multiStreaming.destinations.count(where: \.enabled)
@@ -74,14 +75,25 @@ struct StreamMultiStreamingSettingsView: View {
                         }
                     }
                     CreateButtonView {
-                        let destination = SettingsStreamMultiStreamingDestination()
-                        destination.name = makeUniqueName(
-                            name: SettingsStreamMultiStreamingDestination.baseName,
-                            existingNames: multiStreaming.destinations
-                        )
-                        multiStreaming.destinations.append(destination)
+                        presentingCreate = true
                     }
                     .disabled(stream.enabled && (model.isLive || model.isRecording))
+                    .sheet(isPresented: $presentingCreate) {
+                        CreateNameUrlSheetView(
+                            title: "Create destination",
+                            existingItems: multiStreaming.destinations,
+                            baseName: SettingsStreamMultiStreamingDestination.baseName,
+                            placeholder: "rtmp://foobar.org:3321/app/5678",
+                            allowedSchemes: ["rtmp", "rtmps"],
+                            examples: rtmpExamples,
+                            presenting: $presentingCreate
+                        ) { name, url in
+                            let destination = SettingsStreamMultiStreamingDestination()
+                            destination.name = name
+                            destination.url = url
+                            multiStreaming.destinations.append(destination)
+                        }
+                    }
                 } footer: {
                     SwipeLeftToDeleteHelpView(kind: String(localized: "a destination"))
                 }

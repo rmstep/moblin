@@ -4,23 +4,14 @@ struct SceneWidgetSettingsView: View {
     let model: Model
     @ObservedObject var database: Database
     @ObservedObject var sceneWidget: SettingsSceneWidget
-    let widget: SettingsWidget
+    @ObservedObject var widget: SettingsWidget
+    let size: CGSize
 
     var body: some View {
         Form {
-            WidgetLayoutView(model: model,
-                             database: database,
-                             layout: $sceneWidget.layout,
-                             widget: widget,
-                             numericInput: $database.sceneNumericInput)
-            ShortcutSectionView {
-                WidgetShortcutView(model: model, database: model.database, widget: widget)
-                if widget.type == .scene,
-                   let scene = model.database.scenes.first(where: { $0.id == widget.scene.sceneId })
-                {
-                    SceneShortcutView(database: model.database, scene: scene)
-                }
-            }
+            WidgetLayoutView(model: model, sceneWidget: sceneWidget, widget: widget, size: size)
+            WidgetSettingsSectionsView(model: model, database: database, widget: widget)
+            FeatureVideosSectionView(videos: [.widgetPositioning])
         }
         .navigationTitle(widget.name)
     }

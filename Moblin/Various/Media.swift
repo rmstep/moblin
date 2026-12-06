@@ -7,7 +7,7 @@ protocol MediaDelegate: AnyObject {
     func mediaOnSrtConnected()
     func mediaOnSrtDisconnected(_ reason: String)
     func mediaOnRtmpConnected()
-    func mediaOnRtmpDisconnected(_ message: String)
+    func mediaOnRtmpDisconnected(_ reason: RtmpDisconnectReason)
     func mediaOnRtmpDestinationConnected(_ destination: String)
     func mediaOnRtmpDestinationDisconnected(_ destination: String)
     func mediaOnRistConnected()
@@ -25,6 +25,7 @@ protocol MediaDelegate: AnyObject {
     func mediaOnCaptureSessionError(_ message: String)
     func mediaOnBufferedVideoReady(cameraId: UUID)
     func mediaOnBufferedVideoRemoved(cameraId: UUID)
+    func mediaOnBufferedVideoSize(cameraId: UUID, size: CGSize)
     func mediaOnEncoderResolutionChanged(resolution: CGSize)
     func mediaOnRecorderInitSegment(data: Data)
     func mediaOnRecorderDataSegment(segment: RecorderDataSegment)
@@ -202,7 +203,8 @@ final class Media: NSObject, @unchecked Sendable {
         packetPadding: Bool,
         networkInterfaceNames: [SettingsNetworkInterfaceName],
         connectionPriorities: SettingsStreamSrtConnectionPriorities,
-        dnsLookupStrategy: SettingsDnsLookupStrategy
+        dnsLookupStrategy: SettingsDnsLookupStrategy,
+        srtlaImplementation: SettingsStreamSrtlaImplementation
     ) {
         srtUrl = url
         srtInitStream(
@@ -216,7 +218,8 @@ final class Media: NSObject, @unchecked Sendable {
             mpegtsPacketsPerPacket: mpegtsPacketsPerPacket,
             packetPadding: packetPadding,
             networkInterfaceNames: networkInterfaceNames,
-            connectionPriorities: connectionPriorities
+            connectionPriorities: connectionPriorities,
+            srtlaImplementation: srtlaImplementation
         )
         srtlaClient!.start(uri: url, timeout: reconnectTime + 1, dnsLookupStrategy: dnsLookupStrategy)
         srtTransportBitrate = Int64(targetBitrate)
@@ -233,7 +236,8 @@ final class Media: NSObject, @unchecked Sendable {
         mpegtsPacketsPerPacket: Int,
         packetPadding: Bool,
         networkInterfaceNames: [SettingsNetworkInterfaceName],
-        connectionPriorities: SettingsStreamSrtConnectionPriorities
+        connectionPriorities: SettingsStreamSrtConnectionPriorities,
+        srtlaImplementation: SettingsStreamSrtlaImplementation
     ) {
         srtConnected = false
         self.latency = latency
@@ -251,7 +255,8 @@ final class Media: NSObject, @unchecked Sendable {
             packetPadding: packetPadding,
             networkInterfaceNames: networkInterfaceNames,
             connectionPriorities: connectionPriorities,
-            srtImplementation: srtImplementation
+            srtImplementation: srtImplementation,
+            srtlaImplementation: srtlaImplementation
         )
         srtSetAdaptiveBitrateAlgorithm(
             targetBitrate: targetBitrate,
@@ -954,7 +959,7 @@ final class Media: NSObject, @unchecked Sendable {
         fillFrame: Bool,
         isLandscapeStreamAndPortraitUi: Bool,
         forceSceneTransition: Bool,
-        macScreenCapture: Bool,
+        macScreenCaptures: [MacScreenCaptureTarget],
         attachPhotoShoot: Bool,
         onSuccess: (@MainActor () -> Void)? = nil
     ) {
@@ -970,7 +975,7 @@ final class Media: NSObject, @unchecked Sendable {
                                            fillFrame: fillFrame,
                                            isLandscapeStreamAndPortraitUi: isLandscapeStreamAndPortraitUi,
                                            forceSceneTransition: forceSceneTransition,
-                                           macScreenCapture: macScreenCapture,
+                                           macScreenCaptures: macScreenCaptures,
                                            attachPhotoShoot: attachPhotoShoot)
         attachCamera(params: params, onSuccess: onSuccess)
     }
@@ -1124,6 +1129,10 @@ extension Media: ProcessorDelegate {
 
     func streamVideoBufferedVideoRemoved(cameraId: UUID) {
         delegate.mediaOnBufferedVideoRemoved(cameraId: cameraId)
+    }
+
+    func streamVideoBufferedVideoSize(cameraId: UUID, size: CGSize) {
+        delegate.mediaOnBufferedVideoSize(cameraId: cameraId, size: size)
     }
 
     func streamVideoEncoderResolution(resolution: CGSize) {
@@ -1281,18 +1290,13 @@ extension Media: SrtStreamOfficialDelegate {
 }
 
 extension Media: RtmpStreamDelegate {
-    func rtmpStreamStatus(_ rtmpStream: RtmpStream, code: String) {
+    func rtmpStreamDisconnected(_ rtmpStream: RtmpStream, reason: RtmpDisconnectReason) {
         DispatchQueue.main.async {
-            switch RtmpConnectionCode(rawValue: code) {
-            case .connectFailed, .connectClosed:
-                if rtmpStream === self.rtmpStream {
-                    self.delegate.mediaOnRtmpDisconnected("\(code)")
-                } else {
-                    self.delegate.mediaOnRtmpDestinationDisconnected(rtmpStream.name)
-                    rtmpStream.reconnectSoon()
-                }
-            default:
-                break
+            if rtmpStream === self.rtmpStream {
+                self.delegate.mediaOnRtmpDisconnected(reason)
+            } else {
+                self.delegate.mediaOnRtmpDestinationDisconnected(rtmpStream.name)
+                rtmpStream.reconnectSoon()
             }
         }
     }

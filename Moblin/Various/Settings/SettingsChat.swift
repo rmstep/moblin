@@ -261,6 +261,10 @@ class SettingsChatBotPermissions: Codable {
         torch = container.decode(.torch, SettingsChatBotPermissionsCommand.self, .init())
         vibrate = container.decode(.vibrate, SettingsChatBotPermissionsCommand.self, .init())
     }
+
+    func all() -> [SettingsChatBotPermissionsCommand] {
+        Mirror(reflecting: self).children.compactMap { $0.value as? SettingsChatBotPermissionsCommand }
+    }
 }
 
 class SettingsChatBotAlias: Codable, ObservableObject, Identifiable {
@@ -269,12 +273,14 @@ class SettingsChatBotAlias: Codable, ObservableObject, Identifiable {
     @Published var replacement: String = "!moblin"
 
     enum CodingKeys: CodingKey {
+        case id
         case alias
         case replacement
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(.id, id)
         try container.encode(.alias, alias)
         try container.encode(.replacement, replacement)
     }
@@ -283,6 +289,7 @@ class SettingsChatBotAlias: Codable, ObservableObject, Identifiable {
 
     required init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.decode(.id, UUID.self, .init())
         alias = container.decode(.alias, String.self, "")
         replacement = container.decode(.replacement, String.self, "")
     }
@@ -1061,27 +1068,17 @@ class SettingsChat: Codable, ObservableObject {
         compactEvents = container.decode(.compactEvents, Bool.self, true)
     }
 
-    func getRotation() -> Double {
-        if newMessagesAtTop {
-            0.0
-        } else {
-            180.0
-        }
+    func removeSecrets() {
+        ttsMonster.apiToken = ""
+        elevenLabs.apiKey = ""
+        botCommandAi.baseUrl = ""
+        botCommandAi.apiKey = ""
     }
 
-    func getScaleX() -> Double {
-        if newMessagesAtTop {
-            1.0
-        } else {
-            -1.0
-        }
-    }
-
-    func isMirrored() -> CGFloat {
-        if mirrored {
-            -1
-        } else {
-            1
-        }
+    func keepSecrets(from old: SettingsChat) {
+        ttsMonster.apiToken = old.ttsMonster.apiToken
+        elevenLabs.apiKey = old.elevenLabs.apiKey
+        botCommandAi.baseUrl = old.botCommandAi.baseUrl
+        botCommandAi.apiKey = old.botCommandAi.apiKey
     }
 }

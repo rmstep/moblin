@@ -32,6 +32,7 @@ enum ShowingPanel {
     case luts
     case obs
     case sceneWidgets
+    case widgetControls
     case store
     case chat
     case djiDevices
@@ -43,6 +44,8 @@ enum ShowingPanel {
     case streamingButtonSettings
     case live
     case macros
+    case soundBoard
+    case reactions
 
     func buttonsBackgroundColor() -> Color {
         if self == .chat {
@@ -121,11 +124,15 @@ class Banners: ObservableObject {
     @Published var minimized = false
 }
 
+class BannerMessage: ObservableObject {
+    @Published var text = ""
+}
+
 @MainActor
 class HypeTrain: ObservableObject {
     @Published var level: Int?
     @Published var progress: ProgressBar?
-    @Published var message = ""
+    let message = BannerMessage()
     var expiresAt: Date?
 }
 
@@ -163,7 +170,7 @@ class TwitchPoll: ObservableObject {
     @Published var title = ""
     @Published var choices: [TwitchPollChoice] = []
     @Published var totalVotes = 0
-    @Published var message = ""
+    let message = BannerMessage()
     var endsAt: Date?
 }
 
@@ -189,7 +196,7 @@ class TwitchPrediction: ObservableObject {
     @Published var title = ""
     @Published var outcomes: [TwitchPredictionOutcome] = []
     @Published var totalChannelPoints = 0
-    @Published var message = ""
+    let message = BannerMessage()
     var locksAt: Date?
 }
 
@@ -202,6 +209,7 @@ class Ingests: ObservableObject {
     var rtsp: [RtspClient] = []
     var whip: WhipServer?
     var whep: [WhepClient] = []
+    var mobcam: [MobcamIngestClient] = []
     @Published var speedAndTotal = noValue
 }
 
@@ -292,13 +300,11 @@ class SystemMonitor: ObservableObject {
 
 @MainActor
 class StatusTopRight: ObservableObject {
-    @Published var browserWidgetsStatusChanged = false
     @Published var remoteControlOk = false
     @Published var remoteControlStatus = noValue
     @Published var moblinCloudOk = false
     @Published var moblinCloudStatus = noValue
     @Published var djiDevicesStatus = noValue
-    @Published var browserWidgetsStatus = noValue
     @Published var catPrinterStatus = noValue
     @Published var workoutDeviceStatus = noValue
     @Published var fixedHorizonStatus = noValue
@@ -407,6 +413,18 @@ class GoProState: ObservableObject {
 class QuickButtons: ObservableObject {
     @Published var pairs: [[QuickButtonPair]] = Array(repeating: [], count: controlBarPages)
     @Published var selectedButtonType: SettingsQuickButtonType?
+    @Published var scrollToButtonId: UUID?
+}
+
+class QuickButtonsFilter: ObservableObject {
+    @Published var filtering = false
+    @Published var filter = ""
+    @Published var pairs: [QuickButtonPair] = []
+    var presentingDialog = false
+}
+
+@MainActor
+class QuickButtonsPages: ObservableObject {
     var page = 1
     @Published var activePage: Int? = 1
 }
@@ -415,6 +433,11 @@ class QuickButtons: ObservableObject {
 class Snapshot: ObservableObject {
     @Published var countdown = 0
     @Published var currentJob: SnapshotJob?
+}
+
+@MainActor
+class PanelState: ObservableObject {
+    @Published var searching = false
 }
 
 @MainActor
@@ -479,6 +502,8 @@ final class Model: NSObject, ObservableObject {
     @Published var showModerationAuth = false
     @Published var presentingModeration = false
     @Published var presentingPredefinedMessages: Bool = false
+    var soundBoardPlayer: AudioPlayer?
+    @Published var presentingSceneEditor: Bool = false
     @Published var presentingSettingsImportConfirmation = false
     var pendingSettingsImportAction: (() -> Void)?
     @Published var presentingStreamImportCollisionConfirmation = false
@@ -517,8 +542,11 @@ final class Model: NSObject, ObservableObject {
     let webBrowserState = WebBrowserState()
     let cameraLevel = CameraLevel()
     let orientation = Orientation()
+    private var isDevicePortrait = false
     let snapshot = Snapshot()
     let quickButtons = QuickButtons()
+    let quickButtonsFilter = QuickButtonsFilter()
+    let quickButtonsPages = QuickButtonsPages()
     let mic = Mic()
     let goPro = GoProState()
     let obsQuickButton = QuickButtonObs()
@@ -527,6 +555,7 @@ final class Model: NSObject, ObservableObject {
     let externalDisplay = ExternalDisplay()
     let tesla = Tesla()
     let debugOverlay = DebugOverlayProvider()
+    let showTaps = ShowTaps()
     let stealthMode = StealthMode()
     let controlBar = ControlBar()
     var faceBackgroundImage: CIImage?
@@ -534,8 +563,12 @@ final class Model: NSObject, ObservableObject {
     let store = Store()
     let show = Show()
     let streamOverlay = StreamOverlay()
+    let tally = Tally()
+    let sceneEditor = SceneEditor()
     let sceneSelector = SceneSelector()
     let toast = Toast()
+    let macUpdate = MacUpdate()
+    let panelState = PanelState()
     let statusOther = StatusOther()
     let statusTopLeft = StatusTopLeft()
     let systemMonitor = SystemMonitor()
@@ -544,6 +577,7 @@ final class Model: NSObject, ObservableObject {
     let remoteControl = RemoteControl()
     let createStreamWizard = CreateStreamWizard()
     let createWidgetWizard = CreateWidgetWizard()
+    let createSceneWizard = CreateSceneWizard()
     let zoom = Zoom()
     let camera = CameraState()
     let mediaPlayerPlayer = MediaPlayerPlayer()
@@ -593,6 +627,8 @@ final class Model: NSObject, ObservableObject {
     var youTubePlatformStatus: PlatformStatus = .unknown
     var youTubeStreamUpdateTimePollDelta: ContinuousClock.Duration = .seconds(15)
     var youTubeStreamUpdateTime = ContinuousClock.now
+    var sceneUpdateThrottled = false
+    var throttledSceneUpdatePending = false
     var obsWebSocket: ObsWebSocket?
     var chatPostId = 0
     let chat = ChatProvider()
@@ -673,6 +709,7 @@ final class Model: NSObject, ObservableObject {
     var speechToText: SpeechToText?
     let twitchAuth = TwitchAuth()
     var twitchAuthOnComplete: ((_ accessToken: String) -> Void)?
+    let doinkAuth = DoinkAuth()
     var kickAuthOnComplete: ((_ accessToken: String) -> Void)?
     var twitchPlatformStatus: PlatformStatus = .unknown
     let twitchSearchCategoriesTimer = MainTimer()
@@ -687,16 +724,16 @@ final class Model: NSObject, ObservableObject {
     private var lastAttachCompletedTime: ContinuousClock.Instant?
     private var relaxedBitrateStartTime: ContinuousClock.Instant?
     var relaxedBitrate = false
-    var remoteControlAssistantStreamerState = RemoteControlAssistantStreamerState()
+    var remoteControlAssistantStreamerState = RemoteControlState()
+    var remoteControlSentState = RemoteControlState()
     var remoteControlStreamer: RemoteControlStreamer?
     var remoteControlHandledRequestIds: [String] = []
     var remoteControlAssistant: RemoteControlAssistant?
     var remoteControlRelay: RemoteControlRelay?
     var remoteControlWeb: RemoteControlWeb?
     var moblinCloud: MoblinCloud?
-    var moblinCloudTipEffects: Deque<(String, String, URL)> = []
-    var moblinCloudTipEffectPlayer: AudioPlayer?
-    let moblinCloudTipEffectTimer = MainTimer()
+    let moblinCloudTipEffects = MoblinCloudTipEffects()
+    let moblinCloudMediaShare = MoblinCloudMediaShare()
     var isRemoteControlAssistantRequestingPreview = false
     var isRemoteControlAssistantRequestingStatus = false
     var isRemoteControlAssistantRequestingStats = false
@@ -745,6 +782,8 @@ final class Model: NSObject, ObservableObject {
     var bluetoothCentralManger: CBCentralManager?
     var sceneSettingsPanelScene = SettingsScene(name: "")
     var snapshotJobs: Deque<SnapshotJob> = []
+    var discordSnapshotUploads: Deque<DiscordSnapshotUpload> = []
+    var isUploadingSnapshotToDiscord = false
     var gameControllers: [GCController?] = []
     var moveToGimbalPresetQueue: Deque<UUID> = []
     var moveToGimbalPresetQueueRunning = false
@@ -769,6 +808,7 @@ final class Model: NSObject, ObservableObject {
     let faxReceiver = FaxReceiver()
     var twitchStreamUpdateTime = ContinuousClock.now
     var externalDisplayPreview = false
+    var remoteSceneSettings: RemoteControlRemoteSceneSettings?
     var remoteSceneScenes: [SettingsScene] = []
     var remoteSceneWidgets: [SettingsWidget] = []
     var remoteSceneData = RemoteControlRemoteSceneData(textStats: nil, location: nil)
@@ -800,13 +840,13 @@ final class Model: NSObject, ObservableObject {
     var cameraManEffect = CameraManEffect(moveVertically: false, speed: 1, alwaysMove: false)
     var pollEffect: PollEffect?
     var fixedHorizonEffect = FixedHorizonEffect()
-    var glassesEffect: AlertsEffect?
-    var sparkleEffect: AlertsEffect?
+    let reactionEffect = ReactionEffect()
     var beautyEffect = BeautyEffect(fps: 30)
     var replayEffect: ReplayEffect?
     var locationManager = Location()
     var realtimeIrl: RealtimeIrl?
     var supportsAppleLog: Bool = false
+    var supportsAppleLog2: Bool = false
     var supportsHlg: Bool = false
     let weatherManager = WeatherManager()
     let geographyManager = GeographyManager()
@@ -834,15 +874,25 @@ final class Model: NSObject, ObservableObject {
         replaysStorage.load()
         setCurrentStream()
         updateIsPortrait()
-        if orientation.isPortrait {
-            AppDelegate.orientationLock = .portrait
-        } else {
-            AppDelegate.orientationLock = .landscape
-        }
+        AppDelegate.orientationLock = orientationLock()
+    }
+
+    private func isPortraitUi() -> Bool {
+        stream.portrait || database.portrait || isChatPhone()
     }
 
     func updateIsPortrait() {
-        orientation.isPortrait = stream.portrait || database.portrait || isChatPhone()
+        orientation.isPortrait = isPortraitUi() || (database.autoRotateToPortrait && isDevicePortrait)
+    }
+
+    private func orientationLock() -> UIInterfaceOrientationMask {
+        if isPortraitUi() {
+            .portrait
+        } else if database.autoRotateToPortrait {
+            .allButUpsideDown
+        } else {
+            .landscape
+        }
     }
 
     func isLandscapeStreamAndPortraitUi() -> Bool {
@@ -906,6 +956,7 @@ final class Model: NSObject, ObservableObject {
     private func isShowingPanelQuickButton(type: SettingsQuickButtonType) -> Bool {
         [
             .widgets,
+            .widgetControls,
             .luts,
             .chat,
             .mic,
@@ -918,6 +969,8 @@ final class Model: NSObject, ObservableObject {
             .autoSceneSwitcher,
             .live,
             .macros,
+            .soundBoard,
+            .reactions,
         ].contains(type)
     }
 
@@ -1051,25 +1104,33 @@ final class Model: NSObject, ObservableObject {
         makeErrorToast(title: String(localized: "Invalid port \(port.trim())"))
     }
 
+    private func makeQuickButtonPairs(buttons: [SettingsQuickButton]) -> [QuickButtonPair] {
+        var pairs: [QuickButtonPair] = []
+        for index in stride(from: 0, to: buttons.count, by: 2) {
+            if buttons.count - index > 1 {
+                pairs.append(QuickButtonPair(
+                    id: UUID(),
+                    first: buttons[index + 1],
+                    second: buttons[index]
+                ))
+            } else {
+                pairs.append(QuickButtonPair(id: UUID(), first: buttons[index]))
+            }
+        }
+        return pairs
+    }
+
+    private func enabledQuickButtons(page: Int) -> [SettingsQuickButton] {
+        database.quickButtons.filter { button in
+            button.enabled && button.page == page && isQuickButtonAllowed(type: button.type)
+        }
+    }
+
     func updateQuickButtonPairs() {
         for page in 0 ..< controlBarPages {
-            let buttons = database.quickButtons.filter { button in
-                button.enabled && button.page == page + 1 && isQuickButtonAllowed(type: button.type)
-            }
-            var pairs: [QuickButtonPair] = []
-            for index in stride(from: 0, to: buttons.count, by: 2) {
-                if buttons.count - index > 1 {
-                    pairs.append(QuickButtonPair(
-                        id: UUID(),
-                        first: buttons[index + 1],
-                        second: buttons[index]
-                    ))
-                } else {
-                    pairs.append(QuickButtonPair(id: UUID(), first: buttons[index]))
-                }
-            }
-            quickButtons.pairs[page] = pairs
+            quickButtons.pairs[page] = makeQuickButtonPairs(buttons: enabledQuickButtons(page: page + 1))
         }
+        updateFilteredQuickButtonPairs()
     }
 
     func getQuickButtonPairs(page: Int) -> [QuickButtonPair] {
@@ -1077,6 +1138,15 @@ final class Model: NSObject, ObservableObject {
             return []
         }
         return quickButtons.pairs[page - 1]
+    }
+
+    func updateFilteredQuickButtonPairs() {
+        let buttons = (1 ... controlBarPages).flatMap { page in
+            enabledQuickButtons(page: page).filter { button in
+                quickButtonNameMatchesFilter(name: button.name, filter: quickButtonsFilter.filter)
+            }
+        }
+        quickButtonsFilter.pairs = makeQuickButtonPairs(buttons: buttons)
     }
 
     func setAllowHapticsAndSystemSoundsDuringRecording() {
@@ -1088,6 +1158,7 @@ final class Model: NSObject, ObservableObject {
         let streamIds = database.streams.map(\.id)
         removeUnusedTwitchAccessTokensInKeychain(usedStreamIds: streamIds)
         removeUnusedKickAccessTokensInKeychain(usedStreamIds: streamIds)
+        removeUnusedDoinkAccessTokensInKeychain(usedStreamIds: streamIds)
         removeUnusedYouTubeAuthStatesInKeychain(usedStreamIds: streamIds)
     }
 
@@ -1112,6 +1183,7 @@ final class Model: NSObject, ObservableObject {
         quickButtonChatState.showNewFollowerMessage = database.chat.showNewFollowerMessage
         autoSceneSwitcher.currentSwitcherId = database.autoSceneSwitchers.switcherId
         supportsAppleLog = hasAppleLog()
+        supportsAppleLog2 = hasAppleLog2()
         supportsHlg = hasHlg()
         chat.interactiveChat = getQuickButton(type: .interactiveChat)?.isOn ?? false
         chatActivityFeed.interactiveChat = chat.interactiveChat
@@ -1139,7 +1211,7 @@ final class Model: NSObject, ObservableObject {
             } else {
                 zoom.backX = cameraZoomXMinimum
             }
-            zoom.x = zoom.backX
+            zoom.level.x = zoom.backX
         }
         updateFrontZoomPresets()
         updateBackZoomPresets()
@@ -1158,6 +1230,7 @@ final class Model: NSObject, ObservableObject {
         startPeriodicTimers()
         setupThermalState()
         setupMacStatusItem()
+        setupMacUpdate()
         removeUnusedImages()
         removeUnusedAlertMedias()
         removeUnusedVTubers()
@@ -1233,8 +1306,6 @@ final class Model: NSObject, ObservableObject {
         autoStartCatPrinters()
         autoStartWorkoutDevices()
         autoStartBlackSharkCoolerDevices()
-        startWeatherManager()
-        startGeographyManager()
         twitchAuth.setOnAccessToken(onAccessToken: handleTwitchAccessToken)
         MoblinShortcuts.updateAppShortcutParameters()
         bonding.statisticsFormatter.setNetworkInterfaceNames(database.networkInterfaceNames)
@@ -1259,7 +1330,7 @@ final class Model: NSObject, ObservableObject {
         goPro.rtmpUrlSelection = database.goPro.selectedRtmpUrl
         replay.speed = database.replay.speed
         gForceManager = GForceManager(motionManager: motionManager)
-        startGForceManager()
+        startTextVariableManagers()
         chatBotCustomCommandsTextChanged()
         macrosTextFormatChanged()
         autoStartMacros()
@@ -1296,37 +1367,49 @@ final class Model: NSObject, ObservableObject {
         reloadRtspClient()
         reloadWhipServer()
         reloadWhepClient()
+        reloadMobcamClient()
     }
 
     @objc func handleApplicationDidChangeActive(notification: NSNotification) {
         isAppActive = notification.name == UIApplication.didBecomeActiveNotification
+        if isAppActive {
+            updateShowTaps()
+        }
         guard !isMac() else {
             return
         }
         if isAppActive {
+            updateOrientation()
             media.setShowCameraPreview(updateShowCameraPreview())
         } else if pictureInPictureEnabled() {
             media.setShowCameraPreview(false)
         }
     }
 
-    func startGForceManager() {
-        if isGForceManagerNeeded() {
+    func startTextVariableManagers(resolver: SceneResolver? = nil) {
+        let drawnWidgets = drawnWidgetsInSelectedAndRemoteScene(resolver: resolver)
+        startWeatherManager(drawnWidgets: drawnWidgets)
+        startGeographyManager(drawnWidgets: drawnWidgets)
+        startGForceManager(drawnWidgets: drawnWidgets)
+    }
+
+    func startGForceManager(drawnWidgets: [SettingsWidget]) {
+        if isGForceManagerNeeded(drawnWidgets: drawnWidgets) {
             gForceManager?.start()
         } else {
             gForceManager?.stop()
         }
     }
 
-    private func isGForceManagerNeeded() -> Bool {
-        for widget in widgetsInCurrentSceneOrRemoteScene(onlyEnabled: true) {
-            switch widget.widget.type {
+    private func isGForceManagerNeeded(drawnWidgets: [SettingsWidget]) -> Bool {
+        for widget in drawnWidgets {
+            switch widget.type {
             case .text:
-                if widget.widget.text.needsGForce {
+                if widget.text.needsGForce {
                     return true
                 }
             case .slideshow:
-                for slide in widget.widget.slideshow.slides
+                for slide in widget.slideshow.slides
                     where getTextWidget(id: slide.widgetId)?.text.needsGForce == true
                 {
                     return true
@@ -1392,15 +1475,15 @@ final class Model: NSObject, ObservableObject {
         TrueTimeClient.sharedInstance.pause()
     }
 
-    private func isWeatherNeeded() -> Bool {
-        for widget in widgetsInCurrentSceneOrRemoteScene(onlyEnabled: true) {
-            switch widget.widget.type {
+    private func isWeatherNeeded(drawnWidgets: [SettingsWidget]) -> Bool {
+        for widget in drawnWidgets {
+            switch widget.type {
             case .text:
-                if widget.widget.text.needsWeather {
+                if widget.text.needsWeather {
                     return true
                 }
             case .slideshow:
-                for slide in widget.widget.slideshow.slides
+                for slide in widget.slideshow.slides
                     where getTextWidget(id: slide.widgetId)?.text.needsWeather == true
                 {
                     return true
@@ -1421,20 +1504,20 @@ final class Model: NSObject, ObservableObject {
         return false
     }
 
-    func startWeatherManager() {
-        weatherManager.setEnabled(value: isWeatherNeeded())
+    func startWeatherManager(drawnWidgets: [SettingsWidget]) {
+        weatherManager.setEnabled(value: isWeatherNeeded(drawnWidgets: drawnWidgets))
         weatherManager.start()
     }
 
-    private func isGeographyNeeded() -> Bool {
-        for widget in widgetsInCurrentSceneOrRemoteScene(onlyEnabled: true) {
-            switch widget.widget.type {
+    private func isGeographyNeeded(drawnWidgets: [SettingsWidget]) -> Bool {
+        for widget in drawnWidgets {
+            switch widget.type {
             case .text:
-                if widget.widget.text.needsGeography {
+                if widget.text.needsGeography {
                     return true
                 }
             case .slideshow:
-                for slide in widget.widget.slideshow.slides
+                for slide in widget.slideshow.slides
                     where getTextWidget(id: slide.widgetId)?.text.needsGeography == true
                 {
                     return true
@@ -1455,8 +1538,8 @@ final class Model: NSObject, ObservableObject {
         return false
     }
 
-    func startGeographyManager() {
-        geographyManager.setEnabled(value: isGeographyNeeded())
+    func startGeographyManager(drawnWidgets: [SettingsWidget]) {
+        geographyManager.setEnabled(value: isGeographyNeeded(drawnWidgets: drawnWidgets))
         geographyManager.start()
     }
 
@@ -1608,9 +1691,7 @@ final class Model: NSObject, ObservableObject {
             reloadDjiDevices()
             reloadBrowserWidgets()
             chatTextToSpeech.reset(running: true)
-            startWeatherManager()
-            startGeographyManager()
-            startGForceManager()
+            startTextVariableManagers()
             if isRecording {
                 _ = resumeRecording()
             }
@@ -1663,8 +1744,10 @@ final class Model: NSObject, ObservableObject {
         stopRtmpServer()
         stopSrtlaServer()
         stopSrtClient()
+        stopRistServer()
         stopRtspClient()
         stopWhepClient()
+        stopMobcamClient()
         stopWhipServer()
         teardownAudioSession()
         chatTextToSpeech.reset(running: false)
@@ -1735,7 +1818,7 @@ final class Model: NSObject, ObservableObject {
     }
 
     private func backgroundRunLevel() -> BackgroundRunLevel {
-        if (isLive || isRecording) && stream.backgroundStreaming {
+        if isLive || isRecording, stream.backgroundStreaming {
             return .full
         }
         if isLive || isRecording {
@@ -1760,11 +1843,20 @@ final class Model: NSObject, ObservableObject {
     }
 
     func updateOrientation() {
+        let deviceOrientation = getOrientation()
+        switch deviceOrientation {
+        case .portrait:
+            isDevicePortrait = true
+        case .landscapeLeft, .landscapeRight:
+            isDevicePortrait = false
+        default:
+            break
+        }
         updateIsPortrait()
         if stream.portrait {
             media.setVideoOrientation(value: .portrait)
         } else {
-            switch UIDevice.current.orientation {
+            switch deviceOrientation {
             case .landscapeLeft:
                 media.setVideoOrientation(value: .landscapeRight)
             case .landscapeRight:
@@ -1835,7 +1927,6 @@ final class Model: NSObject, ObservableObject {
         restartReplayRecorderIfStalled(now: monotonicNow)
         updateObsSourceScreenshot()
         updateObsAudioVolume()
-        updateBrowserWidgetStatus()
         logStatus()
         updateDebugOverlay()
         updateDistance()
@@ -2036,11 +2127,13 @@ final class Model: NSObject, ObservableObject {
         }
     }
 
-    private func fixAlert(alert: SettingsWidgetAlertsAlert) {
-        if getAllAlertImages().first(where: { $0.id == alert.imageId }) == nil {
+    func fixAlert(alert: SettingsWidgetAlertsAlert) {
+        if database.alertsMediaGallery.allImages().first(where: { $0.id == alert.imageId }) == nil {
             alert.imageId = database.alertsMediaGallery.bundledImages[0].id
         }
-        if getAllAlertSounds().first(where: { $0.id == alert.soundId }) == nil {
+        if let soundId = alert.soundId,
+           !database.alertsMediaGallery.allSounds().contains(where: { $0.id == soundId })
+        {
             alert.soundId = database.alertsMediaGallery.bundledSounds[0].id
         }
     }
@@ -2099,14 +2192,6 @@ final class Model: NSObject, ObservableObject {
                 pngTuberStorage.remove(id: pngTuberId)
             }
         }
-    }
-
-    func getAllAlertImages() -> [SettingsAlertsMediaGalleryItem] {
-        database.alertsMediaGallery.bundledImages + database.alertsMediaGallery.customImages
-    }
-
-    func getAllAlertSounds() -> [SettingsAlertsMediaGalleryItem] {
-        database.alertsMediaGallery.bundledSounds + database.alertsMediaGallery.customSounds
     }
 
     func getAlertSoundUrl(soundId: UUID) -> URL? {
@@ -2191,18 +2276,12 @@ final class Model: NSObject, ObservableObject {
                 .isEmpty
             getAlertsEffect(id: widget.id)?.setSettings(settings: widget.alerts.clone())
         }
-        if isSpeechToTextNeeded() {
-            reloadSpeechToText()
-        }
+        reloadSpeechToText()
         sceneUpdated()
     }
 
     func updateOrientationLock() {
-        if orientation.isPortrait {
-            AppDelegate.orientationLock = .portrait
-        } else {
-            AppDelegate.orientationLock = .landscape
-        }
+        AppDelegate.orientationLock = orientationLock()
         updateCameraPreviewRotation()
     }
 
@@ -2230,7 +2309,7 @@ final class Model: NSObject, ObservableObject {
         }
         button.isOn = isOn
         if let filter = RemoteControlFilter(type: type) {
-            remoteControlStateChanged(state: RemoteControlAssistantStreamerState(filters: [
+            remoteControlStateChanged(state: RemoteControlState(filters: [
                 filter: button.isOn,
             ]))
         }
@@ -2326,6 +2405,11 @@ final class Model: NSObject, ObservableObject {
         updateOrientationLock()
     }
 
+    func updateAutoRotateToPortrait() {
+        updateIsPortrait()
+        updateOrientationLock()
+    }
+
     func setIsWorkout(type: WatchProtocolWorkoutType?) {
         workoutType = type
         setQuickButton(type: .workout, isOn: type != nil)
@@ -2379,7 +2463,7 @@ final class Model: NSObject, ObservableObject {
 
     func setDebugLogging(on: Bool) {
         logger.debugEnabled = on
-        remoteControlStateChanged(state: RemoteControlAssistantStreamerState(debugLogging: on))
+        remoteControlStateChanged(state: RemoteControlState(debugLogging: on))
     }
 
     func isEventsConfigured() -> Bool {
@@ -2446,32 +2530,6 @@ final class Model: NSObject, ObservableObject {
         reloadChats()
     }
 
-    func updateBrowserWidgetStatus() {
-        if statusTopRight.browserWidgetsStatusChanged {
-            statusTopRight.browserWidgetsStatusChanged = false
-        }
-        var messages: [String] = []
-        for browser in browsers {
-            let progress = browser.browserEffect.progress
-            if browser.browserEffect.isLoaded {
-                messages.append("\(browser.browserEffect.host): \(progress)%")
-                if progress != 100 || browser.browserEffect.startLoadingTime + .seconds(5) > .now,
-                   !statusTopRight.browserWidgetsStatusChanged
-                {
-                    statusTopRight.browserWidgetsStatusChanged = true
-                }
-            }
-        }
-        let message: String = if messages.isEmpty {
-            noValue
-        } else {
-            messages.joined(separator: ", ")
-        }
-        if statusTopRight.browserWidgetsStatus != message {
-            statusTopRight.browserWidgetsStatus = message
-        }
-    }
-
     func reloadViewers() {
         statusTopLeft.numberOfViewersIconColor = .orange
         statusTopLeft.numberOfViewersCompact = noValue
@@ -2508,6 +2566,9 @@ final class Model: NSObject, ObservableObject {
             fps = database.remoteControl.streamer.previewFps
         }
         if isRemoteControlWebPreviewActive() {
+            fps = max(fps, 1.0)
+        }
+        if isMoblinCloudPreviewActive() {
             fps = max(fps, 1.0)
         }
         media.setLowFpsImage(fps: fps)
@@ -2596,6 +2657,7 @@ final class Model: NSObject, ObservableObject {
         updateRtspIngestsSpeed(&anyServerEnabled, &speed, &total, &numberOfClients)
         updateWhipIngestsSpeed(&anyServerEnabled, &speed, &total, &numberOfClients)
         updateWhepIngestsSpeed(&anyServerEnabled, &speed, &total, &numberOfClients)
+        updateMobcamIngestsSpeed(&anyServerEnabled, &speed, &total, &numberOfClients)
         let message: String
         if anyServerEnabled {
             if numberOfClients > 0 {
@@ -2728,6 +2790,20 @@ final class Model: NSObject, ObservableObject {
         }
     }
 
+    private func updateMobcamIngestsSpeed(_ anyServerEnabled: inout Bool,
+                                          _ speed: inout UInt64,
+                                          _ total: inout UInt64,
+                                          _ numberOfClients: inout Int)
+    {
+        for client in ingests.mobcam {
+            let stats = client.updateStats()
+            total += stats.total
+            speed += stats.speed
+            numberOfClients += 1
+            anyServerEnabled = true
+        }
+    }
+
     func checkPhotoLibraryAuthorization() {
         PHPhotoLibrary
             .requestAuthorization(for: .readWrite) { authorizationStatus in
@@ -2785,7 +2861,7 @@ final class Model: NSObject, ObservableObject {
                                            fillFrame: false,
                                            isLandscapeStreamAndPortraitUi: isLandscapeStreamAndPortraitUi(),
                                            forceSceneTransition: false,
-                                           macScreenCapture: false,
+                                           macScreenCaptures: [],
                                            attachPhotoShoot: false)
         media.attachCamera(params: params)
     }
@@ -2794,7 +2870,7 @@ final class Model: NSObject, ObservableObject {
         guard let scene = getSelectedScene() else {
             return
         }
-        attachSingleLayout(scene: scene)
+        attachSingleLayout(scene: scene, resolver: makeSceneResolver())
     }
 
     private func updateCameraPreviewRotation() {
@@ -2803,7 +2879,7 @@ final class Model: NSObject, ObservableObject {
         } else if stream.portrait {
             cameraPreviewView.setVideoOrientation(.portrait)
         } else {
-            switch UIDevice.current.orientation {
+            switch getOrientation() {
             case .landscapeLeft:
                 cameraPreviewView.setVideoOrientation(.landscapeRight)
             case .landscapeRight:
@@ -2829,82 +2905,58 @@ final class Model: NSObject, ObservableObject {
     }
 
     func attachBackTripleLowEnergyCamera(force: Bool = true) {
-        cameraPosition = .back
-        lowEnergyCameraUpdateBackZoom(force: force)
-        zoom.x = zoom.backX
-        guard let bestDevice = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back),
-              let lastZoomFactor = bestDevice.virtualDeviceSwitchOverVideoZoomFactors.last
-        else {
-            return
+        attachBackLowEnergyCamera(bestDeviceType: .builtInTripleCamera, force: force) { backX, switchOverX in
+            if backX < 1.0 {
+                .builtInUltraWideCamera
+            } else if backX < switchOverX {
+                .builtInWideAngleCamera
+            } else {
+                .builtInTelephotoCamera
+            }
         }
-        let scale = bestDevice.getZoomFactorScale(hasUltraWideCamera: hasUltraWideBackCamera)
-        let x = (Float(truncating: lastZoomFactor) * scale).rounded()
-        let device: AVCaptureDevice? = if zoom.backX < 1.0 {
-            AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
-        } else if zoom.backX < x {
-            AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-        } else {
-            AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back)
-        }
-        guard let device, let scene = getSelectedScene() else {
-            return
-        }
-        if !force, device == cameraDevice {
-            return
-        }
-        cameraDevice = device
-        cameraZoomLevelToXScale = device.getZoomFactorScale(hasUltraWideCamera: hasUltraWideBackCamera)
-        (cameraZoomXMinimum, cameraZoomXMaximum) = bestDevice
-            .getUIZoomRange(hasUltraWideCamera: hasUltraWideBackCamera)
-        attachCameraFinalize(scene: scene)
     }
 
     func attachBackDualLowEnergyCamera(force: Bool = true) {
-        cameraPosition = .back
-        lowEnergyCameraUpdateBackZoom(force: force)
-        zoom.x = zoom.backX
-        guard let bestDevice = AVCaptureDevice.default(.builtInDualCamera, for: .video, position: .back),
-              let lastZoomFactor = bestDevice.virtualDeviceSwitchOverVideoZoomFactors.last
-        else {
-            return
+        attachBackLowEnergyCamera(bestDeviceType: .builtInDualCamera, force: force) { backX, switchOverX in
+            if backX < switchOverX {
+                .builtInWideAngleCamera
+            } else {
+                .builtInTelephotoCamera
+            }
         }
-        let scale = bestDevice.getZoomFactorScale(hasUltraWideCamera: hasUltraWideBackCamera)
-        let x = (Float(truncating: lastZoomFactor) * scale).rounded()
-        let device: AVCaptureDevice? = if zoom.backX < x {
-            AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-        } else {
-            AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back)
-        }
-        guard let device, let scene = getSelectedScene() else {
-            return
-        }
-        if !force, device == cameraDevice {
-            return
-        }
-        cameraDevice = device
-        cameraZoomLevelToXScale = device.getZoomFactorScale(hasUltraWideCamera: hasUltraWideBackCamera)
-        (cameraZoomXMinimum, cameraZoomXMaximum) = bestDevice
-            .getUIZoomRange(hasUltraWideCamera: hasUltraWideBackCamera)
-        attachCameraFinalize(scene: scene)
     }
 
     func attachBackWideDualLowEnergyCamera(force: Bool = true) {
+        attachBackLowEnergyCamera(bestDeviceType: .builtInDualWideCamera,
+                                  force: force)
+        { backX, switchOverX in
+            if backX < switchOverX {
+                .builtInUltraWideCamera
+            } else {
+                .builtInWideAngleCamera
+            }
+        }
+    }
+
+    private func attachBackLowEnergyCamera(
+        bestDeviceType: AVCaptureDevice.DeviceType,
+        force: Bool,
+        getDeviceType: (Float, Float) -> AVCaptureDevice.DeviceType
+    ) {
         cameraPosition = .back
         lowEnergyCameraUpdateBackZoom(force: force)
-        zoom.x = zoom.backX
-        guard let bestDevice = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back),
+        zoom.level.x = zoom.backX
+        guard let bestDevice = AVCaptureDevice.default(bestDeviceType, for: .video, position: .back),
               let lastZoomFactor = bestDevice.virtualDeviceSwitchOverVideoZoomFactors.last
         else {
             return
         }
         let scale = bestDevice.getZoomFactorScale(hasUltraWideCamera: hasUltraWideBackCamera)
-        let x = (Float(truncating: lastZoomFactor) * scale).rounded()
-        let device: AVCaptureDevice? = if zoom.backX < x {
-            AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
-        } else {
-            AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-        }
-        guard let device, let scene = getSelectedScene() else {
+        let switchOverX = (Float(truncating: lastZoomFactor) * scale).rounded()
+        let deviceType = getDeviceType(zoom.backX, switchOverX)
+        guard let device = AVCaptureDevice.default(deviceType, for: .video, position: .back),
+              let scene = getSelectedScene()
+        else {
             return
         }
         if !force, device == cameraDevice {
@@ -2914,10 +2966,10 @@ final class Model: NSObject, ObservableObject {
         cameraZoomLevelToXScale = device.getZoomFactorScale(hasUltraWideCamera: hasUltraWideBackCamera)
         (cameraZoomXMinimum, cameraZoomXMaximum) = bestDevice
             .getUIZoomRange(hasUltraWideCamera: hasUltraWideBackCamera)
-        attachCameraFinalize(scene: scene)
+        attachCameraFinalize(scene: scene, resolver: makeSceneResolver())
     }
 
-    func attachCamera(scene: SettingsScene, position: AVCaptureDevice.Position) {
+    func attachCamera(scene: SettingsScene, position: AVCaptureDevice.Position, resolver: SceneResolver) {
         cameraDevice = preferredCamera(position: position)
         setFocusAfterCameraAttach()
         cameraZoomLevelToXScale = cameraDevice?
@@ -2928,27 +2980,26 @@ final class Model: NSObject, ObservableObject {
         switch position {
         case .back:
             updateBackZoomSwitchTo()
-            zoom.x = zoom.backX
+            zoom.level.x = zoom.backX
         case .front:
             updateFrontZoomSwitchTo()
-            zoom.x = zoom.frontX
+            zoom.level.x = zoom.frontX
         default:
             break
         }
-        attachCameraFinalize(scene: scene)
+        attachCameraFinalize(scene: scene, resolver: resolver)
     }
 
-    private func attachCameraFinalize(scene: SettingsScene) {
+    private func attachCameraFinalize(scene: SettingsScene, resolver: SceneResolver) {
         lastAttachCompletedTime = nil
         let isMirrored = getVideoMirroredOnScreen()
-        let devices = getBuiltinCameraDevices(scene: scene, sceneDevice: cameraDevice)
+        let devices = getBuiltinCameraDevices(scene: scene, sceneDevice: cameraDevice, resolver: resolver)
         let showCameraPreview = updateShowCameraPreview()
-        let attachCameraPreview = showCameraPreview || database.alwaysAttachCameraPreview
+        let attachCameraPreview = shouldShowCameraPreview() || database.alwaysAttachCameraPreview
         if attachCameraPreview {
-            cameraPreviewView.setDevices(ids: getCameraPreviewDeviceIds(
-                scene: scene,
-                sceneDevice: cameraDevice
-            ))
+            cameraPreviewView.setDevices(ids: getCameraPreviewDeviceIds(scene: scene,
+                                                                        sceneDevice: cameraDevice,
+                                                                        resolver: resolver))
         } else {
             cameraPreviewView.setDevices(ids: [])
         }
@@ -2965,7 +3016,7 @@ final class Model: NSObject, ObservableObject {
             fillFrame: getFillFrame(scene: scene),
             isLandscapeStreamAndPortraitUi: isLandscapeStreamAndPortraitUi(),
             forceSceneTransition: database.forceSceneSwitchTransition,
-            macScreenCapture: sceneNeedsMacScreenCapture(scene: scene),
+            macScreenCaptures: sceneMacScreenCaptures(scene: scene, resolver: resolver),
             attachPhotoShoot: photoShootEnabled || database.alwaysAttachPhotoShoot
         )
         media.attachCamera(
@@ -2973,7 +3024,7 @@ final class Model: NSObject, ObservableObject {
             onSuccess: {
                 self.streamPreviewView.isMirrored = isMirrored
                 self.externalDisplayStreamPreviewView.isMirrored = isMirrored
-                if let x = self.setCameraZoomX(x: self.zoom.x) {
+                if let x = self.setCameraZoomX(x: self.zoom.level.x) {
                     self.setZoomXWhenInRange(x: x)
                 }
                 if let device = self.cameraDevice {
@@ -2991,7 +3042,7 @@ final class Model: NSObject, ObservableObject {
                 self.activatePhotoShoot()
             }
         )
-        zoom.xPinch = zoom.x
+        zoom.xPinch = zoom.level.x
         zoom.hasZoom = true
         updateFrontZoomPresets()
         updateBackZoomPresets()
@@ -3009,7 +3060,7 @@ final class Model: NSObject, ObservableObject {
         }
     }
 
-    func attachBufferedCamera(cameraId: UUID, scene: SettingsScene) {
+    func attachBufferedCamera(cameraId: UUID, scene: SettingsScene, resolver: SceneResolver) {
         cameraDevice = nil
         cameraPosition = nil
         streamPreviewView.isMirrored = false
@@ -3017,7 +3068,7 @@ final class Model: NSObject, ObservableObject {
         zoom.hasZoom = false
         cameraPreviewView.setDevices(ids: [])
         media.attachBufferedCamera(
-            devices: getBuiltinCameraDevices(scene: scene, sceneDevice: nil),
+            devices: getBuiltinCameraDevices(scene: scene, sceneDevice: nil, resolver: resolver),
             builtinDelay: database.debug.builtinAudioAndVideoDelay,
             cameraPreviewLayers: cameraPreviewView.previewLayers,
             attachCameraPreview: false,
@@ -3029,7 +3080,7 @@ final class Model: NSObject, ObservableObject {
             fillFrame: getFillFrame(scene: scene),
             isLandscapeStreamAndPortraitUi: isLandscapeStreamAndPortraitUi(),
             forceSceneTransition: database.forceSceneSwitchTransition,
-            macScreenCapture: sceneNeedsMacScreenCapture(scene: scene),
+            macScreenCaptures: sceneMacScreenCaptures(scene: scene, resolver: resolver),
             attachPhotoShoot: photoShootEnabled || database.alwaysAttachPhotoShoot,
             onSuccess: {
                 self.activatePhotoShoot()
@@ -3037,11 +3088,11 @@ final class Model: NSObject, ObservableObject {
         )
         media.usePendingAfterAttachEffects()
         updateVideoPreviews()
-        zoomPresetsMayHaveChanged()
+        activeZoomPresetsMayHaveChanged()
     }
 
-    func attachExternalCamera(scene: SettingsScene) {
-        attachCamera(scene: scene, position: .unspecified)
+    func attachExternalCamera(scene: SettingsScene, resolver: SceneResolver) {
+        attachCamera(scene: scene, position: .unspecified, resolver: resolver)
     }
 
     private func getVideoStabilizationMode(scene: SettingsScene) -> AVCaptureVideoStabilizationMode {
@@ -3189,7 +3240,7 @@ final class Model: NSObject, ObservableObject {
     }
 
     func isShowingStatusViewers() -> Bool {
-        isLive && database.show.viewers && !statusTopLeft.streamingPlatformStatuses.isEmpty
+        database.show.viewers && !statusTopLeft.streamingPlatformStatuses.isEmpty
     }
 
     private func statusStreamText() -> String {
@@ -3262,6 +3313,7 @@ final class Model: NSObject, ObservableObject {
             || !ingests.rtsp.isEmpty
             || whipServerEnabled()
             || !ingests.whep.isEmpty
+            || !ingests.mobcam.isEmpty
             || !ingests.srt.isEmpty
     }
 
@@ -3305,10 +3357,6 @@ final class Model: NSObject, ObservableObject {
         stream.replay.enabled && !isChatPhone()
     }
 
-    func isShowingStatusBrowserWidgets() -> Bool {
-        database.show.browserWidgets && isStatusBrowserWidgetsActive() && !isChatPhone()
-    }
-
     func isShowingStatusCatPrinter() -> Bool {
         database.show.catPrinter && isAnyCatPrinterConfigured()
     }
@@ -3325,10 +3373,6 @@ final class Model: NSObject, ObservableObject {
         } else {
             false
         }
-    }
-
-    func isStatusBrowserWidgetsActive() -> Bool {
-        !statusTopRight.browserWidgetsStatus.isEmpty && statusTopRight.browserWidgetsStatusChanged
     }
 
     func isShowingStatusCpu() -> Bool {
@@ -3375,28 +3419,6 @@ final class Model: NSObject, ObservableObject {
         database.face.showMoblin.toggle()
         toggleFilterQuickButton(type: .moblinInMouth)
         updateFaceFilterSettings()
-    }
-
-    func triggerGlasses() {
-        triggerQuickButtonEffect(type: .glasses, effect: glassesEffect, duration: 5.8)
-    }
-
-    func triggerSparkle() {
-        triggerQuickButtonEffect(type: .sparkle, effect: sparkleEffect, duration: 1.3)
-    }
-
-    private func triggerQuickButtonEffect(type: SettingsQuickButtonType,
-                                          effect: AlertsEffect?,
-                                          duration: Double)
-    {
-        guard getQuickButton(type: type)?.isOn == false else {
-            return
-        }
-        setQuickButton(type: type, isOn: true)
-        effect?.play(alert: .quickButton)
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
-            self.setQuickButton(type: type, isOn: false)
-        }
     }
 
     func handleWorkout(stats: WatchProtocolWorkoutStats) {

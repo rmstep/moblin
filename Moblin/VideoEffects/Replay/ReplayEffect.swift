@@ -166,8 +166,7 @@ final class ReplayEffect: VideoEffect, @unchecked Sendable {
                 .translated(x: -region.minX, y: -region.minY)
         }
         replay = replay
-            .resizeMirror(layout, image.extent.size, false)
-            .move(layout, image.extent.size)
+            .resizeMirrorMove(layout, image.extent.size, false)
         if border {
             let borderWidth = max(2, 0.015 * min(replay.extent.width, replay.extent.height))
             replay = replay.composited(over: CIImage(color: .white)
@@ -185,8 +184,7 @@ final class ReplayEffect: VideoEffect, @unchecked Sendable {
             return image
         }
         return image
-            .resizeMirror(liveVideoLayout, image.extent.size, false)
-            .move(liveVideoLayout, image.extent.size)
+            .resizeMirrorMove(liveVideoLayout, image.extent.size, false)
             .cropped(to: image.extent)
             .composited(over: CIImage(color: .black).cropped(to: image.extent))
     }

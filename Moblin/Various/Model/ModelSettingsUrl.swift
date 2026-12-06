@@ -30,7 +30,7 @@ extension Model {
                                                                    existingNames: database.streams))
                 database.streams.append(targetStream)
             }
-            targetStream.url = stream.url.trim()
+            targetStream.url = stream.url
             if stream.selected == true {
                 newSelectedStream = targetStream
             }
@@ -44,10 +44,10 @@ extension Model {
                 if let resolution = video.resolution {
                     targetStream.resolution = resolution
                 }
-                if let fps = video.fps, fpss.contains(fps) {
+                if let fps = video.fps {
                     targetStream.fps = fps
                 }
-                if let bitrate = video.bitrate, bitrate >= 50000, bitrate <= 50_000_000 {
+                if let bitrate = video.bitrate {
                     targetStream.bitrate = bitrate
                 }
                 if let codec = video.codec {
@@ -56,13 +56,11 @@ extension Model {
                 if let bFrames = video.bFrames {
                     targetStream.bFrames = bFrames
                 }
-                if let maxKeyFrameInterval = video.maxKeyFrameInterval, maxKeyFrameInterval >= 0,
-                   maxKeyFrameInterval <= 10
-                {
+                if let maxKeyFrameInterval = video.maxKeyFrameInterval {
                     targetStream.maxKeyFrameInterval = maxKeyFrameInterval
                 }
             }
-            if let audio = stream.audio, let bitrate = audio.bitrate, isValidAudioBitrate(bitrate: bitrate) {
+            if let bitrate = stream.audio?.bitrate {
                 targetStream.audioBitrate = bitrate
             }
             if let srt = stream.srt {
@@ -75,10 +73,13 @@ extension Model {
                 if let dnsLookupStrategy = srt.dnsLookupStrategy {
                     targetStream.srt.dnsLookupStrategy = dnsLookupStrategy
                 }
+                if let implementation = srt.implementation {
+                    targetStream.srt.implementation = implementation
+                }
             }
             if let obs = stream.obs {
                 targetStream.obsWebSocketEnabled = true
-                targetStream.obsWebSocketUrl = obs.webSocketUrl.trim()
+                targetStream.obsWebSocketUrl = obs.webSocketUrl
                 targetStream.obsWebSocketPassword = obs.webSocketPassword.trim()
             }
             if let twitch = stream.twitch {
@@ -143,13 +144,13 @@ extension Model {
             database.remoteControl.assistant.port = assistant.port
             if let relay = assistant.relay {
                 database.remoteControl.assistant.relay.enabled = relay.enabled
-                database.remoteControl.assistant.relay.baseUrl = relay.baseUrl.trim()
-                database.remoteControl.assistant.relay.bridgeId = relay.bridgeId.trim()
+                database.remoteControl.assistant.relay.baseUrl = relay.baseUrl
+                database.remoteControl.assistant.relay.bridgeId = relay.bridgeId
             }
         }
         if let streamer = remoteControl.streamer {
             database.remoteControl.streamer.enabled = streamer.enabled
-            database.remoteControl.streamer.url = streamer.url.trim()
+            database.remoteControl.streamer.url = streamer.url
         }
         database.remoteControl.password = remoteControl.password
         reloadRemoteControlStreamer()
@@ -163,6 +164,9 @@ extension Model {
         }
         database.moblinCloud.enabled = moblinCloud.enabled
         database.moblinCloud.key = moblinCloud.key.trim()
+        if let url = moblinCloud.url {
+            database.moblinCloud.url = url
+        }
         reloadMoblinCloud()
     }
 
@@ -235,10 +239,10 @@ extension Model {
 
     private func handleSettingsUrlWithConfirmation(url: URL) -> String? {
         guard url.path.isEmpty else {
-            return "Custom URL path is not empty"
+            return String(localized: "Custom URL path is not empty")
         }
         guard let query = url.query(percentEncoded: false) else {
-            return "Custom URL query is missing"
+            return String(localized: "Custom URL query is missing")
         }
         let settings: MoblinSettingsUrl
         do {

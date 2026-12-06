@@ -27,6 +27,7 @@ from .config import REMOTE_CONTROL_PASSWORD
 from .config import RIST_SERVER_PORT
 from .config import RTMP_SERVER_PORT
 from .config import SRT_SERVER_PORT
+from .config import SRTLA_SERVER_PORT
 from .config import TESTER_RIST_PORT
 from .config import TESTER_RTMP_PORT
 from .config import TESTER_RTSP_PORT
@@ -169,8 +170,6 @@ class Moblin:
         moving_picture: bool = False,
         dji_camera: bool = False,
         interactive: bool = False,
-        ip_address: str | None = None,
-        remote_control_port: int | None = None,
     ):
         self.config = config
         self.device_name = device_name
@@ -178,9 +177,7 @@ class Moblin:
         self.video_decode_errors = VideoDecodeErrors()
         self.buffered_video_buffers = BufferedBuffers("video")
         self.buffered_audio_buffers = BufferedBuffers("audio")
-        self._remote_control_port = (
-            remote_control_port if remote_control_port is not None else config.remote_control_port()
-        )
+        self._remote_control_port = config.remote_control_port()
         self._server = ManagedProcess(
             [
                 sys.executable,
@@ -197,7 +194,7 @@ class Moblin:
             ready=self._wait_until_streamer_is_connected,
         )
         self._events = AssistantEvents(self._remote_control_port, self._handle_log_entry)
-        self.ip_address = ip_address if ip_address is not None else config.moblin_ip_address(device_name)
+        self.ip_address = config.moblin_ip_address(device_name)
         self._tester_ip_address = config.tester_ip_address()
         self._interactive = interactive
         self._moving_picture = moving_picture
@@ -213,6 +210,10 @@ class Moblin:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self._events.stop()
         self._server.stop()
+
+    def restart_assistant(self):
+        self._server.stop()
+        self._server.start()
 
     def _handle_log_entry(self, entry: str):
         self.video_decode_errors.handle_log_entry(entry)
@@ -245,13 +246,111 @@ class Moblin:
             self._wait_until_streamer_is_connected(log=False)
 
     def import_settings_archive(self, archive: Path) -> dict:
-        response = self._request(
+        return self._request_result(
             {"importSettings": {"data": b64encode(archive.read_bytes()).decode("utf-8")}}
         )
-        return response["result"]
+
+    def get_scenes(self) -> list[dict]:
+        return self._request({"getScenes": {}})["data"]["getScenes"]["scenes"]
+
+    def get_widgets(self) -> list[dict]:
+        return self._request({"getWidgets": {"secrets": True}})["data"]["getWidgets"]["widgets"]
+
+    def create_scene(self, scene: dict) -> dict:
+        return self._request_result({"createScene": {"scene": scene}})
+
+    def update_scene(self, scene: dict) -> dict:
+        return self._request_result({"updateScene": {"scene": scene}})
+
+    def delete_scene(self, scene_id: str) -> dict:
+        return self._request_result({"deleteScene": {"id": scene_id}})
+
+    def create_widget(self, widget: dict, scene_ids: list[str]) -> dict:
+        return self._request_result(
+            {"createWidget": {"widget": widget, "sceneIds": scene_ids, "secrets": True}}
+        )
+
+    def update_widget(self, widget: dict) -> dict:
+        return self._request_result({"updateWidget": {"widget": widget, "secrets": True}})
+
+    def delete_widget(self, widget_id: str) -> dict:
+        return self._request_result({"deleteWidget": {"id": widget_id}})
+
+    def get_video_sources(self) -> list[dict]:
+        return self._request({"getVideoSources": {}})["data"]["getVideoSources"]["videoSources"]
+
+    def get_alerts_media_gallery(self) -> dict:
+        return self._request({"getAlertsMediaGallery": {}})["data"]["getAlertsMediaGallery"]["gallery"]
+
+    def get_editor_options(self) -> dict:
+        return self._request({"getEditorOptions": {}})["data"]["getEditorOptions"]["options"]
+
+    def set_scoreboard_players(self, players: list[dict]) -> dict:
+        return self._request_result({"setScoreboardPlayers": {"players": players}})
 
     def set_scene(self, name: SceneName):
         self._request({"setScene": {"id": self._get_settings_id("scenes", name)}})
+
+    def set_remote_scene_settings(
+        self,
+        scenes: list[dict],
+        widgets: list[dict],
+        selected_scene_id: str | None,
+    ):
+        data: dict = {"scenes": scenes, "widgets": widgets}
+        if selected_scene_id is not None:
+            data["selectedSceneId"] = selected_scene_id
+        response = self._request({"setRemoteSceneSettings": {"data": data}})
+        if "ok" not in response["result"]:
+            raise Exception(f"Set remote scene settings failed: {response['result']}")
+
+    def clear_remote_scene_settings(self):
+        self.set_remote_scene_settings([], [], None)
+
+    def set_remote_scene_text_stats(self, text_stats: dict):
+        data = {
+            "bitrate": "",
+            "bitrateAndTotal": "",
+            "bonding": "",
+            "date": time.time() - 978307200,
+            "debugOverlayLines": [],
+            "speed": 0,
+            "averageSpeed": 0,
+            "altitude": 0,
+            "distance": 0,
+            "splitDistance": 0,
+            "altitudeAscent": 0,
+            "altitudeDescent": 0,
+            "splitAltitudeAscent": 0,
+            "splitAltitudeDescent": 0,
+            "slope": "",
+            "muted": False,
+            "heartRates": {},
+            "teslaBatteryLevel": "",
+            "teslaDrive": "",
+            "teslaMedia": "",
+            "cyclingPower": "",
+            "cyclingCadence": "",
+            "cyclingSpeed": 0,
+            "runningMetrics": {},
+            "browserTitle": "",
+            "latestSubscriber": "",
+            "latestFollower": "",
+            "systemMonitor": "",
+            **text_stats,
+        }
+        response = self._request({"setRemoteSceneData": {"data": {"textStats": data}}})
+        if "ok" not in response["result"]:
+            raise Exception(f"Set remote scene data failed: {response['result']}")
+
+    def set_remote_scene_location(self, latitude: float, longitude: float):
+        location = {"latitude": latitude, "longitude": longitude, "course": 0, "speed": 0}
+        response = self._request({"setRemoteSceneData": {"data": {"location": location}}})
+        if "ok" not in response["result"]:
+            raise Exception(f"Set remote scene data failed: {response['result']}")
+
+    def set_scene_id(self, scene_id: str):
+        self._request({"setScene": {"id": scene_id}})
 
     def set_mic(self, name):
         self._request({"setMic": {"id": self._get_settings_id("mics", name)}})
@@ -345,6 +444,14 @@ class Moblin:
 
     def end(self):
         self._request({"setLive": {"on": False}})
+
+    def show_tally(self, message: str, background: dict[str, int], foreground: dict[str, int]) -> dict:
+        return self._request(
+            {"showTally": {"message": message, "background": background, "foreground": foreground}}
+        )["result"]
+
+    def hide_tally(self) -> dict:
+        return self._request({"hideTally": {}})["result"]
 
     def start_recording(self):
         self._request({"setRecord": {"on": True}})
@@ -445,6 +552,9 @@ class Moblin:
             url += f"&latency={latency}"
         return url
 
+    def ingest_srtla_url(self, stream_id: str = "1") -> str:
+        return f"srtla://{self.ip_address}:{SRTLA_SERVER_PORT}?streamid={stream_id}"
+
     def ingest_whip_url(self, stream_key: str = "1") -> str:
         return f"http://{self.ip_address}:{WHIP_SERVER_PORT}/whip/stream/{stream_key}"
 
@@ -519,6 +629,28 @@ class Moblin:
 
         wait_until(check, "bonding connections to be established")
 
+    def wait_for_bonding_bytes_per_second(self, bytes_per_second: Range):
+        def check() -> bool:
+            connections = self.get_status_top_right().get("bondingInfo")
+            if not connections:
+                return False
+            total = sum(connection["bytesPerSecond"] for connection in connections)
+            LOGGER.info("Bonding bytes per second: %d", total)
+            return bytes_per_second.minimum <= total <= bytes_per_second.maximum
+
+        wait_until(check, "bonding bytes per second to reach wanted value")
+
+    def wait_for_bitrate_info(self, bits_per_second: Range, total_bytes: int):
+        def check() -> bool:
+            info = self.get_status_top_right().get("bitrateInfo")
+            return (
+                info is not None
+                and bits_per_second.minimum <= info["bitsPerSecond"] <= bits_per_second.maximum
+                and info["totalBytes"] >= total_bytes
+            )
+
+        wait_until(check, "bitrate info to reach wanted values")
+
     def wait_for_bitrate(self, minimum_bitrate, maximum_bitrate, multi_streaming, total_bytes):
         def check() -> bool:
             status = parse_bitrate_status(self.get_status_top_right()["bitrate"]["message"])
@@ -590,6 +722,9 @@ class Moblin:
     def _request(self, data):
         return make_client_request(self._remote_control_port, data)
 
+    def _request_result(self, data) -> dict:
+        return self._request_with_timeout(data, 30)["result"]
+
     def _request_with_timeout(self, data, timeout: float):
         with connect(f"ws://localhost:{self._remote_control_port}/client", max_size=None) as server:
             server.send(json.dumps({"type": "request", "data": data}))
@@ -619,15 +754,6 @@ class Moblin:
         wait_until(check, "streamer to connect", ignore_errors=True)
         if log:
             LOGGER.info("Remote control streamer connected")
-
-
-def create_receiver(config: Config) -> Moblin:
-    return Moblin(
-        config,
-        "receiver",
-        ip_address=config.tester_ip_address(),
-        remote_control_port=config.receiver_remote_control_port(),
-    )
 
 
 @dataclass

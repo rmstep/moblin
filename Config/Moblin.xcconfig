@@ -1,8 +1,11 @@
 MOBLIN_WEBSITE_API_URL = https:/$()/api.moblin.app
+MOBLIN_CLOUD_API_URL = https:/$()/cloud-api.moblin.app
 
 #include "Base.xcconfig"
 
 PRODUCT_BUNDLE_IDENTIFIER = $(BASE_PRODUCT_BUNDLE_IDENTIFIER)
 CODE_SIGN_ENTITLEMENTS = Moblin/Moblin.$(CAPABILITIES).entitlements
+CODE_SIGN_ENTITLEMENTS[sdk=macosx*] = Moblin/Moblin.mac.$(CAPABILITIES).entitlements
+ENABLE_HARDENED_RUNTIME[sdk=macosx*] = YES
 ENABLE_MULTIPLE_SCENES = YES
 ENABLE_MULTIPLE_SCENES[sdk=macosx*] = NO

@@ -279,8 +279,13 @@ func formatThreeDecimals(_ value: some BinaryFloatingPoint) -> String {
     String(format: "%.03f", Double(value))
 }
 
-func formatFourDecimals(_ value: some BinaryFloatingPoint) -> String {
-    String(format: "%.04f", Double(value))
+extension Decodable where Self: Encodable {
+    func deepCopy() -> Self? {
+        guard let data = try? JSONEncoder().encode(self) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
 }
 
 extension Comparable {
@@ -522,7 +527,9 @@ private let cameraPositionRist = "(RIST)"
 private let cameraPositionRtsp = "(RTSP)"
 private let cameraPositionWhip = "(WHIP)"
 private let cameraPositionWhep = "(WHEP)"
+private let cameraPositionMobcam = "(Mobcam)"
 private let cameraPositionMediaPlayer = "(Media player)"
+private let cameraPositionScreenCapture = "(Screen capture)"
 
 func rtmpCamera(name: String) -> String {
     "\(name) \(cameraPositionRtmp)"
@@ -580,12 +587,24 @@ func isWhepCameraOrMic(camera: String) -> Bool {
     camera.hasSuffix(cameraPositionWhep)
 }
 
+func mobcamCamera(name: String) -> String {
+    "\(name) \(cameraPositionMobcam)"
+}
+
+func isMobcamCameraOrMic(camera: String) -> Bool {
+    camera.hasSuffix(cameraPositionMobcam)
+}
+
 func mediaPlayerCamera(name: String) -> String {
     "\(name) \(cameraPositionMediaPlayer)"
 }
 
 func isMediaPlayerCameraOrMic(camera: String) -> Bool {
     camera.hasSuffix(cameraPositionMediaPlayer)
+}
+
+func screenCaptureCamera(name: String) -> String {
+    "\(name) \(cameraPositionScreenCapture)"
 }
 
 func formatAudioLevelDb(level: Float) -> String {
@@ -872,17 +891,22 @@ extension KeyedEncodingContainer {
 }
 
 extension KeyedDecodingContainer {
-    func decode<T: Decodable>(_ key: KeyedDecodingContainer<K>.Key, _ type: T.Type, _ defaultValue: T) -> T {
-        (try? decode(type, forKey: key)) ?? defaultValue
+    func decode<T: Decodable>(_ key: KeyedDecodingContainer<K>.Key,
+                              _ type: T.Type,
+                              _ defaultValue: @autoclosure () -> T) -> T
+    {
+        (try? decode(type, forKey: key)) ?? defaultValue()
     }
 
     func decode<T: Decodable>(
         _ key: KeyedDecodingContainer<K>.Key,
         _ type: T.Type,
-        _ defaultValue: T,
+        _ defaultValue: @autoclosure () -> T,
         _ isValid: (T) -> Bool
     ) -> T {
-        let value = decode(key, type, defaultValue)
-        return isValid(value) ? value : defaultValue
+        guard let value = try? decode(type, forKey: key), isValid(value) else {
+            return defaultValue()
+        }
+        return value
     }
 }

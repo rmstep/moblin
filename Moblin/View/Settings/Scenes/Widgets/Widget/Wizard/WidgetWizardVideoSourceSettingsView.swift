@@ -1,23 +1,30 @@
 import SwiftUI
 
-private struct PickerView: View {
+struct WizardVideoSourcePickerView: View {
+    let model: Model
     var onChange: (String) -> Void
     var items: [InlinePickerItem]
     @State var selectedId: String
 
+    private func onVideoSourceChange(id: String) {
+        selectedId = id
+        onChange(id)
+    }
+
     var body: some View {
-        Picker("Video source", selection: $selectedId) {
-            ForEach(items) { item in
-                Text(item.text)
-                    .tag(item.id)
+        NavigationLink {
+            VideoSourcePickerView(
+                model: model,
+                onChange: onVideoSourceChange,
+                items: items,
+                selectedId: selectedId
+            )
+        } label: {
+            HStack {
+                Text("Video source")
+                Spacer()
+                GrayTextView(text: items.first(where: { $0.id == selectedId })?.text ?? "Unknown 😢")
             }
-            if !items.contains(where: { $0.id == selectedId }) {
-                Text("Unknown 😢")
-                    .tag(selectedId)
-            }
-        }
-        .onChange(of: selectedId) { item in
-            onChange(item)
         }
     }
 }
@@ -37,7 +44,8 @@ struct WidgetWizardVideoSourceSettingsView: View {
     var body: some View {
         Form {
             Section {
-                PickerView(
+                WizardVideoSourcePickerView(
+                    model: model,
                     onChange: onCameraChange,
                     items: videoSources.all().map {
                         InlinePickerItem(id: $0.id, text: $0.name)

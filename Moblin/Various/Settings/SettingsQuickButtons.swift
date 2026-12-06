@@ -56,8 +56,6 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
     case blurText = "Blur text"
     case privacy = "Privacy"
     case moblinInMouth = "Moblin in mouth"
-    case glasses = "Glasses"
-    case sparkle = "Sparkle"
     case beauty = "Beauty filter"
     case cameraMan = "Camera man"
     case videoPreview = "Video preview"
@@ -66,6 +64,10 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
     case gimbalTracking = "Gimbal tracking"
     case previewStream = "Preview stream"
     case photoShoot = "Photo shoot"
+    case sceneEditor = "Scene editor"
+    case soundBoard = "Sound board"
+    case reactions = "Reactions"
+    case widgetControls = "Widget controls"
     case instantReplayPreset1 = "Instant replay preset 1"
     case instantReplayPreset2 = "Instant replay preset 2"
     case instantReplayPreset3 = "Instant replay preset 3"
@@ -75,6 +77,8 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
         var value = try decoder.singleValueContainer().decode(RawValue.self)
         if value == "Pause chat" {
             value = "Chat"
+        } else if value == "Glasses" {
+            value = "Reactions"
         }
         self = SettingsQuickButtonType(rawValue: value) ?? .unknown
     }
@@ -97,6 +101,8 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
             String(localized: "Snapshot")
         case .widgets:
             String(localized: "Scene widgets")
+        case .widgetControls:
+            String(localized: "Widget controls")
         case .localOverlays:
             String(localized: "Local overlays")
         case .blackScreen:
@@ -121,10 +127,6 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
             String(localized: "Blur background")
         case .blurText:
             String(localized: "Blur text")
-        case .glasses:
-            String(localized: "Glasses")
-        case .sparkle:
-            String(localized: "Sparkle")
         case .movie:
             String(localized: "Movie")
         case .fourThree:
@@ -209,6 +211,12 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
             String(localized: "Preview stream")
         case .photoShoot:
             String(localized: "Photo shoot")
+        case .sceneEditor:
+            String(localized: "Scene editor")
+        case .soundBoard:
+            String(localized: "Sound board")
+        case .reactions:
+            String(localized: "Reactions")
         case .instantReplayPreset1:
             String(localized: "Instant replay 1")
         case .instantReplayPreset2:
@@ -243,6 +251,10 @@ enum SettingsQuickButtonType: String, Codable, CaseIterable {
 }
 
 class SettingsQuickButton: Codable, Identifiable, ObservableObject {
+    static func isValidPage(page: Int) -> Bool {
+        (1 ... controlBarPages).contains(page)
+    }
+
     var id: UUID = .init()
     var name: String
     var type: SettingsQuickButtonType
@@ -269,12 +281,8 @@ class SettingsQuickButton: Codable, Identifiable, ObservableObject {
     }
 
     enum CodingKeys: CodingKey {
-        case name
-        case id
         case type
         case imageType
-        case systemImageNameOn
-        case systemImageNameOff
         case isOn
         case enabled
         case backgroundColor
@@ -283,12 +291,10 @@ class SettingsQuickButton: Codable, Identifiable, ObservableObject {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(.name, name)
-        try container.encode(.id, id)
         try container.encode(.type, type)
-        try container.encode(.systemImageNameOn, imageOn)
-        try container.encode(.systemImageNameOff, imageOff)
-        try container.encode(.isOn, isOn)
+        if Self.isOnStored(type: type) {
+            try container.encode(.isOn, isOn)
+        }
         try container.encode(.enabled, enabled)
         try container.encode(.backgroundColor, backgroundColor)
         try container.encode(.page, page)
@@ -296,16 +302,23 @@ class SettingsQuickButton: Codable, Identifiable, ObservableObject {
 
     required init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        name = container.decode(.name, String.self, "")
-        id = container.decode(.id, UUID.self, .init())
         type = container.decode(.type, SettingsQuickButtonType.self, .unknown)
-        imageOn = container.decode(.systemImageNameOn, String.self, "")
-        imageOff = container.decode(.systemImageNameOff, String.self, "")
-        isOn = container.decode(.isOn, Bool.self, false)
+        name = type.toString()
+        imageOn = ""
+        imageOff = ""
+        if Self.isOnStored(type: type) {
+            isOn = container.decode(.isOn, Bool.self, false)
+        } else {
+            isOn = false
+        }
         enabled = container.decode(.enabled, Bool.self, true)
         backgroundColor = container.decode(.backgroundColor, RgbColor.self, defaultQuickButtonColor)
         color = backgroundColor.color()
         page = container.decode(.page, Int.self, 1)
+    }
+
+    private static func isOnStored(type: SettingsQuickButtonType) -> Bool {
+        type == .interactiveChat || type == .cameraPreview || type == .interactiveBrowserWidgets
     }
 }
 

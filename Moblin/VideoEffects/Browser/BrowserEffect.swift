@@ -54,13 +54,17 @@ private func addScript(_ configuration: WKWebViewConfiguration,
     ))
 }
 
+class BrowserEffectMinimized: ObservableObject {
+    @Published var value = false
+}
+
 final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
     let webView: WKWebView
     private var snapshot: EffectImageCgImage?
     private var snapshotQueue: Deque<EffectImageCgImage> = []
     let width: Double
     let height: Double
-    private let url: URL
+    private var request: URLRequest?
     private(set) var isLoaded: Bool
     @Published private(set) var layout: SettingsWidgetLayout?
     private let mode: SettingsWidgetBrowserMode
@@ -69,7 +73,6 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
     private let snapshotTimer = MainTimer()
     private var snapshotInProgress = false
     private var nextSnapshotTime = ContinuousClock.now
-    var startLoadingTime = ContinuousClock.now
     private let scale: Double
     private var sceneWidget: SettingsSceneWidget?
     private var crops: [WidgetCrop] = []
@@ -78,21 +81,25 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
     private var stopped = false
     private var suspended: Bool
     private let snapshotConfiguration: WKSnapshotConfiguration
+    var onVideoPlaying: (@MainActor (Bool) -> Void)?
     private let userContentController: WKUserContentController
+    let localOnly: Bool
+    let minimized = BrowserEffectMinimized()
 
     @MainActor
     init(
-        url: URL,
+        request: URLRequest,
         styleSheet: String,
         widget: SettingsWidgetBrowser,
         moblinAccess: Bool,
         proxyServer: NWEndpoint?
     ) {
         scale = screenScale()
-        self.url = url
+        self.request = request
         baseFps = Double(widget.baseFps)
         fps = baseFps
         isLoaded = false
+        localOnly = widget.localOnly
         if widget.localOnly {
             mode = .audioOnly
         } else {
@@ -171,18 +178,21 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
         server.sendSpeechToTextClear()
     }
 
-    var host: String {
-        url.host() ?? "?"
-    }
-
-    @MainActor
-    var progress: Int {
-        Int(100 * webView.estimatedProgress)
-    }
-
     @MainActor
     func stop() {
         stopTakeSnapshots()
+    }
+
+    @MainActor
+    func toggleMinimized() {
+        minimized.value.toggle()
+        webView.isHidden = minimized.value
+    }
+
+    @MainActor
+    func setRequest(request: URLRequest?) {
+        self.request = request
+        reload()
     }
 
     @MainActor
@@ -190,8 +200,7 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
         guard isLoaded else {
             return
         }
-        startLoadingTime = .now
-        webView.load(URLRequest(url: url))
+        load()
     }
 
     @MainActor
@@ -201,7 +210,7 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
         if sceneWidget != nil || !crops.isEmpty {
             setSceneWidgetEnabled(sceneWidget: sceneWidget, crops: crops)
         } else if isLoaded {
-            setSceneWidgetLoaded()
+            setSceneWidgetDisabled()
         }
     }
 
@@ -228,8 +237,7 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
                                     width: crop.crop.width,
                                     height: crop.crop.height))
                 .translated(x: -Double(crop.crop.x), y: Double(y))
-                .resizeMirror(crop.sceneWidget.layout, image.extent.size, false)
-                .move(crop.sceneWidget.layout, image.extent.size)
+                .resizeMirrorMove(crop.sceneWidget.layout, image.extent.size, false)
                 .cropped(to: image.extent)
                 .composited(over: image)
         }
@@ -261,6 +269,20 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
         return image
     }
 
+    @MainActor
+    private func load() {
+        if let request {
+            webView.load(request)
+        } else {
+            loadBlankPage()
+        }
+    }
+
+    @MainActor
+    private func loadBlankPage() {
+        webView.loadHTMLString("<html></html>", baseURL: nil)
+    }
+
     private func nextSnapshot() -> EffectImageCgImage? {
         if let snapshot = snapshotQueue.popFirst() {
             self.snapshot = snapshot
@@ -280,8 +302,7 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
             self.crops = crops
         }
         if !isLoaded {
-            startLoadingTime = .now
-            webView.load(URLRequest(url: url))
+            load()
             server.enable()
             isLoaded = true
         }
@@ -290,11 +311,11 @@ final class BrowserEffect: VideoEffect, ObservableObject, @unchecked Sendable {
     }
 
     @MainActor
-    private func setSceneWidgetLoaded() {
+    private func setSceneWidgetDisabled() {
         processorPipelineQueue.async {
             self.clearSnapshots()
         }
-        webView.loadHTMLString("<html></html>", baseURL: nil)
+        loadBlankPage()
         server.disable()
         isLoaded = false
     }
@@ -377,6 +398,7 @@ extension BrowserEffect: BrowserEffectServerDelegate {
         if mode != .audioOnly {
             resumeTakeSnapshots()
         }
+        onVideoPlaying?(true)
     }
 
     func browserEffectServerVideoEnded() {
@@ -386,5 +408,6 @@ extension BrowserEffect: BrowserEffectServerDelegate {
         } else {
             suspendTakeSnapshots()
         }
+        onVideoPlaying?(false)
     }
 }

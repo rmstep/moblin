@@ -112,6 +112,26 @@ private struct PanelButtonsView: View {
     }
 }
 
+private struct PanelButtonsInPanelView: View {
+    @EnvironmentObject var model: Model
+    @ObservedObject var orientation: Orientation
+    @ObservedObject var panelState: PanelState
+
+    var body: some View {
+        if orientation.isPortrait {
+            if model.panelHidden || !panelState.searching {
+                let backgroundColor = model.panelHidden ? model.showingPanel
+                    .buttonsBackgroundColor() : .clear
+                PanelButtonsView(model: model, backgroundColor: backgroundColor)
+                    .padding(.trailing, 10)
+                    .padding(.top, -7)
+            }
+        } else if !model.panelHidden, !panelState.searching {
+            PanelButtonsView(model: model, backgroundColor: .clear)
+        }
+    }
+}
+
 private struct MenuView: View {
     @EnvironmentObject var model: Model
 
@@ -150,6 +170,11 @@ private struct MenuView: View {
         case .sceneWidgets:
             NavigationStack {
                 QuickButtonSceneWidgetsView(sceneSelector: model.sceneSelector)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        case .widgetControls:
+            NavigationStack {
+                QuickButtonWidgetControlsView(sceneSelector: model.sceneSelector)
                     .navigationBarTitleDisplayMode(.inline)
             }
         case .store:
@@ -218,6 +243,16 @@ private struct MenuView: View {
         case .macros:
             NavigationStack {
                 QuickButtonMacrosView(model: model, macros: model.database.macros)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        case .soundBoard:
+            NavigationStack {
+                QuickButtonSoundBoardView(model: model, gallery: model.database.alertsMediaGallery)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        case .reactions:
+            NavigationStack {
+                QuickButtonReactionsView(model: model)
                     .navigationBarTitleDisplayMode(.inline)
             }
         case .none:
@@ -479,6 +514,21 @@ private struct ReplayAimOverlayView: View {
     }
 }
 
+private struct BrowserWidgetMinimizeButtonView: View {
+    let browserEffect: BrowserEffect
+    @ObservedObject var minimized: BrowserEffectMinimized
+
+    var body: some View {
+        Button {
+            browserEffect.toggleMinimized()
+        } label: {
+            Image(systemName: minimized.value ? "chevron.up.circle.fill" : "chevron.down.circle.fill")
+                .font(.system(size: 30))
+                .foregroundStyle(.white, .black.opacity(0.6))
+        }
+    }
+}
+
 private struct InteractiveBrowserView: View {
     let browser: Browser
     @ObservedObject var browserEffect: BrowserEffect
@@ -496,6 +546,13 @@ private struct InteractiveBrowserView: View {
                 .frame(width: browserSize.width, height: browserSize.height)
                 .scaleEffect(scale)
                 .frame(width: displaySize.width, height: displaySize.height)
+                .overlay(alignment: .bottomTrailing) {
+                    if browserEffect.localOnly {
+                        BrowserWidgetMinimizeButtonView(browserEffect: browserEffect,
+                                                        minimized: browserEffect.minimized)
+                            .padding(4)
+                    }
+                }
                 .position(layoutCenter(layout, displaySize, streamSize))
         }
     }
@@ -509,6 +566,7 @@ struct MainView: View {
     @ObservedObject var toast: Toast
     @ObservedObject var orientation: Orientation
     @ObservedObject var quickButtons: SettingsQuickButtons
+    @State private var pinchStartAmount: CGFloat?
 
     init(webBrowserController: WebBrowserController,
          streamView: StreamView,
@@ -579,131 +637,108 @@ struct MainView: View {
                 StreamOverlayTapGridView(camera: model.camera, size: layout.size)
                 ReplayAimOverlayView(replay: model.replay, size: layout.size)
                 browserWidgets(streamSize: layout.size)
+                TallyView(tally: model.tally)
             }
             .frame(width: layout.size.width, height: layout.size.height)
             .offset(layout.offset)
         }
     }
 
-    private func portrait() -> some View {
-        VStack(spacing: 0) {
-            ZStack {
-                streamViewWithWidgets()
-                GeometryReader { metrics in
-                    StreamOverlayView(streamOverlay: model.streamOverlay,
-                                      chatSettings: model.database.chat,
-                                      orientation: orientation,
-                                      width: metrics.size.width)
-                        .padding(.bottom, orientation.isPortrait ? 5 : 0)
-                        .opacity(model.showLocalOverlays ? 1 : 0)
-                }
-                if model.showDrawOnStream, model.stream.portrait {
-                    DrawOnStreamView(model: model)
-                }
-                MutedView(audio: model.audio)
-                PhotoShootView(model: model, photoShoot: model.photoShoot, enabled: model.photoShootEnabled)
-                if model.showBrowser {
-                    WebBrowserView(model: model,
-                                   database: model.database,
-                                   orientation: orientation,
-                                   webBrowserState: model.webBrowserState)
-                }
-                if model.showNavigation {
-                    if #available(iOS 26, *) {
-                        StreamOverlayNavigationView(model: model,
-                                                    database: model.database,
-                                                    navigation: model.navigation())
-                    }
-                }
-                if model.showingRemoteControl {
-                    ControlBarRemoteControlAssistantView(model: model,
-                                                         remoteControlSettings: model.database.remoteControl)
-                }
-                if model.showingPanel != .none {
-                    MenuView()
-                        .opacity(model.panelHidden ? 0 : 1)
-                    let backgroundColor = model.panelHidden ? model.showingPanel
-                        .buttonsBackgroundColor() : .clear
-                    PanelButtonsView(model: model, backgroundColor: backgroundColor)
-                        .padding(.trailing, 10)
-                        .padding(.top, -7)
+    private func streamArea() -> some View {
+        ZStack {
+            streamViewWithWidgets()
+            GeometryReader { metrics in
+                StreamOverlayView(streamOverlay: model.streamOverlay,
+                                  chatSettings: model.database.chat,
+                                  orientation: orientation,
+                                  width: metrics.size.width)
+                    .padding(.bottom, orientation.isPortrait ? 5 : 0)
+                    .opacity(model.showLocalOverlays ? 1 : 0)
+            }
+            if model.showDrawOnStream, model.stream.portrait || !orientation.isPortrait {
+                DrawOnStreamView(model: model)
+            }
+            MutedView(audio: model.audio)
+            PhotoShootView(model: model, photoShoot: model.photoShoot, enabled: model.photoShootEnabled)
+            if model.showBrowser {
+                WebBrowserView(model: model,
+                               database: model.database,
+                               orientation: orientation,
+                               webBrowserState: model.webBrowserState)
+            }
+            if model.showNavigation {
+                if #available(iOS 26, *) {
+                    StreamOverlayNavigationView(model: model,
+                                                database: model.database,
+                                                navigation: model.navigation())
                 }
             }
-            .gesture(
-                MagnificationGesture()
-                    .onChanged { amount in
-                        model.changeZoomX(amount: Float(amount))
+            if model.showingRemoteControl {
+                ControlBarRemoteControlAssistantView(model: model,
+                                                     remoteControlSettings: model.database.remoteControl)
+            }
+            if !orientation.isPortrait, model.showingPanel != .none, model.panelHidden {
+                PanelButtonsView(
+                    model: model,
+                    backgroundColor: model.showingPanel.buttonsBackgroundColor()
+                )
+                .padding(.trailing, -1)
+            }
+        }
+        .gesture(
+            MagnificationGesture()
+                .onChanged { amount in
+                    if pinchStartAmount == nil {
+                        pinchStartAmount = amount
                     }
-                    .onEnded { amount in
-                        model.commitZoomX(amount: Float(amount))
-                    }
-            )
-            ControlBarPortraitView(model: model, quickButtons: quickButtons)
+                    model.changeZoomX(amount: Float(amount / (pinchStartAmount ?? amount)))
+                }
+                .onEnded { amount in
+                    model.commitZoomX(amount: Float(amount / (pinchStartAmount ?? amount)))
+                    pinchStartAmount = nil
+                }
+        )
+    }
+
+    private func panel() -> some View {
+        ZStack {
+            MenuView()
+                .background(.black)
+                .opacity(model.panelHidden ? 0 : 1)
+            PanelButtonsInPanelView(orientation: orientation, panelState: model.panelState)
         }
     }
 
-    private func landscape() -> some View {
-        HStack(spacing: 0) {
-            ZStack {
-                streamViewWithWidgets()
-                GeometryReader { metrics in
-                    StreamOverlayView(streamOverlay: model.streamOverlay,
-                                      chatSettings: model.database.chat,
-                                      orientation: orientation,
-                                      width: metrics.size.width)
-                        .opacity(model.showLocalOverlays ? 1 : 0)
-                }
-                if model.showDrawOnStream {
-                    DrawOnStreamView(model: model)
-                }
-                MutedView(audio: model.audio)
-                PhotoShootView(model: model, photoShoot: model.photoShoot, enabled: model.photoShootEnabled)
-                if model.showBrowser {
-                    WebBrowserView(model: model,
-                                   database: model.database,
-                                   orientation: orientation,
-                                   webBrowserState: model.webBrowserState)
-                }
-                if model.showNavigation {
-                    if #available(iOS 26, *) {
-                        StreamOverlayNavigationView(model: model,
-                                                    database: model.database,
-                                                    navigation: model.navigation())
-                    }
-                }
-                if model.showingRemoteControl {
-                    ControlBarRemoteControlAssistantView(model: model,
-                                                         remoteControlSettings: model.database.remoteControl)
-                }
-                if model.showingPanel != .none, model.panelHidden {
-                    PanelButtonsView(
-                        model: model,
-                        backgroundColor: model.showingPanel.buttonsBackgroundColor()
-                    )
-                    .padding(.trailing, -1)
-                }
-            }
-            .gesture(
-                MagnificationGesture()
-                    .onChanged { amount in
-                        model.changeZoomX(amount: Float(amount))
-                    }
-                    .onEnded { amount in
-                        model.commitZoomX(amount: Float(amount))
-                    }
-            )
+    private func streamAreaTrailingPadding(panelWidth: CGFloat) -> CGFloat {
+        if orientation.isPortrait || model.showingPanel == .none {
+            0
+        } else {
+            panelWidth
+        }
+    }
+
+    private func streamAndPanel() -> some View {
+        let panelWidth = model.panelHidden ? 1 : settingsHalfWidth
+        return ZStack(alignment: .trailing) {
+            streamArea()
+                .padding(.trailing, streamAreaTrailingPadding(panelWidth: panelWidth))
             if model.showingPanel != .none {
-                ZStack {
-                    MenuView()
-                        .opacity(model.panelHidden ? 0 : 1)
-                        .background(.black)
-                    if !model.panelHidden {
-                        PanelButtonsView(model: model, backgroundColor: .clear)
-                    }
-                }
-                .frame(width: model.panelHidden ? 1 : settingsHalfWidth)
+                panel()
+                    .frame(width: orientation.isPortrait ? nil : panelWidth)
             }
-            ControlBarLandscapeView(model: model, quickButtons: quickButtons)
+        }
+    }
+
+    private func main() -> some View {
+        let layout = orientation.isPortrait ? AnyLayout(VStackLayout(spacing: 0)) :
+            AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            streamAndPanel()
+            if orientation.isPortrait {
+                ControlBarPortraitView(model: model, quickButtons: quickButtons)
+            } else {
+                ControlBarLandscapeView(model: model, quickButtons: quickButtons)
+            }
         }
     }
 
@@ -725,14 +760,18 @@ struct MainView: View {
         }
     }
 
+    private func safeAreaRegionsToIgnore() -> SafeAreaRegions {
+        if orientation.isPortrait, model.showingPanel != .none, !model.panelHidden {
+            .keyboard
+        } else {
+            []
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             let all = ZStack {
-                if orientation.isPortrait {
-                    portrait()
-                } else {
-                    landscape()
-                }
+                main()
                 WebBrowserAlertsView(model: model)
                     .opacity(webBrowserController.showAlert ? 1 : 0)
                 if model.showStealthMode {
@@ -766,6 +805,16 @@ struct MainView: View {
                                        filter: model.database.chat.predefinedMessagesFilter,
                                        presentingPredefinedMessages: $model.presentingPredefinedMessages)
             }
+            .fullScreenCover(isPresented: $model.presentingSceneEditor, onDismiss: {
+                model.sceneEditorPresentationChanged()
+            }, content: {
+                SceneEditorView(model: model,
+                                database: model.database,
+                                sceneSelector: model.sceneSelector,
+                                streamOverlay: model.streamOverlay,
+                                sceneEditor: model.sceneEditor,
+                                orientation: model.orientation)
+            })
             .confirmationDialog(
                 "Are you sure you want to import settings? This will replace your current settings.",
                 isPresented: $model.presentingSettingsImportConfirmation,
@@ -822,5 +871,6 @@ struct MainView: View {
                 .frame(width: 0, height: 0)
         }
         .ignoresSafeArea(.container, edges: edgesToIgnore())
+        .ignoresSafeArea(safeAreaRegionsToIgnore(), edges: .bottom)
     }
 }

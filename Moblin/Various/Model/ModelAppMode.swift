@@ -65,6 +65,8 @@ extension Model {
             return false
         case .widgets:
             return false
+        case .widgetControls:
+            return false
         case .luts:
             return false
         case .replay:
@@ -87,9 +89,7 @@ extension Model {
             return false
         case .moblinInMouth:
             return false
-        case .glasses:
-            return false
-        case .sparkle:
+        case .reactions:
             return false
         case .beauty:
             return false
@@ -102,6 +102,8 @@ extension Model {
         case .photoShoot:
             return false
         case .instantReplayPreset1, .instantReplayPreset2, .instantReplayPreset3, .instantReplayPreset4:
+            return false
+        case .sceneEditor:
             return false
         default:
             return true

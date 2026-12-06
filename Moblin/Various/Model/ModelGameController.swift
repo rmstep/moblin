@@ -92,6 +92,10 @@ extension Model {
                 database.streamDecks.selectedId = functionData.streamDeckLayoutId
                 setSelectedStreamDeck()
             }
+        case .playSound:
+            if let soundId = functionData.soundId, !pressed {
+                playSoundBoardSound(soundId: soundId)
+            }
         case .instantReplay:
             if !pressed {
                 instantReplay()
@@ -209,10 +213,8 @@ extension Model {
     private func handleGameControllerButtonZoom(pressed: Bool, x: Float) {
         if pressed {
             setZoomX(x: x, rate: database.zoom.speed)
-        } else {
-            if let x = stopCameraZoom() {
-                setZoomXWhenInRange(x: x)
-            }
+        } else if let x = stopCameraZoom() {
+            setZoomXWhenInRange(x: x)
         }
     }
 

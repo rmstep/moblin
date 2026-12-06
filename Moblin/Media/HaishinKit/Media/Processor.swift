@@ -8,6 +8,7 @@ protocol ProcessorDelegate: AnyObject {
     func streamVideoCaptureSessionError(_ message: String)
     func streamVideoBufferedVideoReady(cameraId: UUID)
     func streamVideoBufferedVideoRemoved(cameraId: UUID)
+    func streamVideoBufferedVideoSize(cameraId: UUID, size: CGSize)
     func streamVideoFps(fps: Int)
     func streamVideoEncoderResolution(resolution: CGSize)
     func streamRecorderInitSegment(data: Data)
@@ -101,15 +102,11 @@ final class Processor: @unchecked Sendable {
     }
 
     func setHasAudio(value: Bool) {
-        processorControlQueue.async {
-            self.audio.muted = !value
-        }
+        audio.setMuted(muted: !value)
     }
 
     func setAudioGain(gain: Float) {
-        processorControlQueue.async {
-            self.audio.gain = gain
-        }
+        audio.setGain(gain: gain)
     }
 
     func setAudioDelay(delay: Double) {

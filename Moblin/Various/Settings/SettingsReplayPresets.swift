@@ -57,11 +57,8 @@ struct SettingsReplayPresetLayout: Codable, Equatable {
     func toWidgetLayout() -> SettingsWidgetLayout {
         var layout = SettingsWidgetLayout()
         layout.x = x
-        layout.updateXString()
         layout.y = y
-        layout.updateYString()
         layout.size = size
-        layout.updateSizeString()
         layout.alignment = alignment
         return layout
     }

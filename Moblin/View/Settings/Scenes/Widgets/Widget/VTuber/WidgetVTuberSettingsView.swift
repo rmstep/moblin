@@ -75,7 +75,12 @@ struct WidgetVTuberPickerView: View {
         } header: {
             Text("Model")
         } footer: {
-            Text("Most VRM 0.0 files and zipped Live2D Cubism models are supported.")
+            VStack(alignment: .leading) {
+                Text("Most VRM 0.x and 1.0 files and zipped Live2D Cubism models are supported.")
+                if #unavailable(iOS 18) {
+                    Text("VRM models require iOS 18 or later.")
+                }
+            }
         }
     }
 }
@@ -87,26 +92,19 @@ struct WidgetVTuberSettingsView: View {
     @ObservedObject var videoSources: VideoSources
 
     private func onCameraChange(cameraId: String) {
-        vTuber.updateCameraId(settingsCameraId: model.cameraIdToSettingsCameraId(cameraId: cameraId))
-        model.sceneUpdated(attachCamera: true, updateRemoteScene: false)
+        model.vTuberWidgetSetCamera(widget: widget,
+                                    settingsCameraId: model.cameraIdToSettingsCameraId(cameraId: cameraId))
     }
 
     private func setEffectSettings() {
-        model.getVTuberEffect(id: widget.id)?
-            .setSettings(
-                cameraFieldOfView: vTuber.cameraFieldOfView,
-                cameraPositionY: vTuber.cameraPositionY,
-                mirror: vTuber.mirror,
-                sensitivity: vTuber.sensitivity,
-                armsAngle: vTuber.armsAngle
-            )
+        model.vTuberWidgetSettingsChanged(widget: widget)
     }
 
     var body: some View {
         Section {
             NavigationLink {
-                InlinePickerView(
-                    title: "Video source",
+                VideoSourcePickerView(
+                    model: model,
                     onChange: onCameraChange,
                     items: videoSources.all().map {
                         InlinePickerItem(id: $0.id, text: $0.name)

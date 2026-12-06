@@ -73,15 +73,50 @@ enum RemoteControlRequest: Codable {
     case stopStats
     case startMacro(id: UUID)
     case stopMacro(id: UUID)
-    case sendMessage(text: String)
+    case sendMessage(name: String?, text: String)
     case music(command: RemoteControlMusicCommand)
     case tip(name: String, message: String, kind: RemoteControlTipKind, requestId: String)
+    case getScenes
+    case getWidgets(secrets: Bool)
+    case createScene(scene: SettingsScene)
+    case updateScene(scene: SettingsScene)
+    case deleteScene(id: UUID)
+    case createWidget(widget: SettingsWidget, sceneIds: [UUID], secrets: Bool)
+    case updateWidget(widget: SettingsWidget, secrets: Bool)
+    case deleteWidget(id: UUID)
+    case getStream(id: UUID, secrets: Bool)
+    case createStream(stream: SettingsStream, secrets: Bool)
+    case updateStream(stream: SettingsStream, secrets: Bool)
+    case deleteStream(id: UUID)
+    case getChat(secrets: Bool)
+    case updateChat(chat: SettingsChat, secrets: Bool)
+    case getMacros
+    case updateMacros(macros: [SettingsMacrosMacro])
+    case getAlertsMediaGallery
+    case getVideoSources
+    case getEditorOptions
+    case setScoreboardPlayers(players: [SettingsWidgetScoreboardPlayer])
+    case getVideoSourceSnapshot(id: UUID)
+    case setMoblinCloudAlertsWidget(id: UUID?)
+    case setMoblinCloudWheelOfLuckWidget(id: UUID?)
+    case setTipsAlertsWidget(id: UUID?)
+    case setTipsWheelOfLuckWidget(id: UUID?)
+    case setTipsMediaShareWidget(id: UUID?)
+    case skipMediaShare
+    case showTally(message: String, background: RgbColor, foreground: RgbColor)
+    case hideTally
 }
 
 enum RemoteControlTipKind: Codable {
     case message(amount: String, currency: String)
     case effect(sound: String)
     case wheelOfLuck(count: Int)
+    case mediaShare(source: RemoteControlMediaShareSource, duration: Int)
+}
+
+enum RemoteControlMediaShareSource: Codable {
+    case youTube(videoId: String, start: Int)
+    case twitchClip(slug: String)
 }
 
 enum RemoteControlResponse: Codable {
@@ -96,10 +131,19 @@ enum RemoteControlResponse: Codable {
     case getGolfScoreboard(data: RemoteControlGolfScoreboard)
     case music(status: RemoteControlMusicStatus)
     case musicFind(song: RemoteControlMusicFoundSong?)
+    case getScenes(scenes: [SettingsScene])
+    case getWidgets(widgets: [SettingsWidget])
+    case getStream(stream: SettingsStream)
+    case getChat(chat: SettingsChat)
+    case getMacros(macros: [SettingsMacrosMacro])
+    case getAlertsMediaGallery(gallery: SettingsAlertsMediaGallery)
+    case getVideoSources(videoSources: [RemoteControlVideoSource])
+    case getEditorOptions(options: RemoteControlEditorOptions)
+    case getVideoSourceSnapshot(image: Data?)
 }
 
 enum RemoteControlEvent: Codable {
-    case state(data: RemoteControlAssistantStreamerState)
+    case state(data: RemoteControlState)
     case log(entry: String)
     case status(general: RemoteControlStatusGeneral?,
                 topLeft: RemoteControlStatusTopLeft?,
@@ -109,6 +153,25 @@ enum RemoteControlEvent: Codable {
     case stats(data: RemoteControlStats)
     case wheelOfLuck(wheel: RemoteControlWheelOfLuck?)
     case icon(id: String)
+    case mediaShare(state: RemoteControlMediaShareState)
+}
+
+enum RemoteControlMediaShareState: Codable {
+    case unavailable
+    case idle(lastEnded: RemoteControlMediaShareEnded?)
+    case playing(requestId: String)
+}
+
+struct RemoteControlMediaShareEnded: Codable {
+    let requestId: String
+    let reason: RemoteControlMediaShareEndedReason
+}
+
+enum RemoteControlMediaShareEndedReason: Codable {
+    case finished
+    case skipped
+    case failedToStart
+    case timedOut
 }
 
 struct RemoteControlWheelOfLuckOption: Codable, Equatable {
@@ -224,6 +287,11 @@ enum RemoteControlReaction: Codable, CaseIterable {
     case rain
     case glasses
     case sparkle
+    case pope
+    case pizzaChef
+    case clown
+    case poop
+    case dragon
 
     func toSettings() -> SettingsReaction {
         switch self {
@@ -243,6 +311,16 @@ enum RemoteControlReaction: Codable, CaseIterable {
             .glasses
         case .sparkle:
             .sparkle
+        case .pope:
+            .pope
+        case .pizzaChef:
+            .pizzaChef
+        case .clown:
+            .clown
+        case .poop:
+            .poop
+        case .dragon:
+            .dragon
         }
     }
 }
@@ -379,7 +457,7 @@ enum RemoteControlFilter: Codable, CaseIterable {
     }
 }
 
-struct RemoteControlRemoteSceneSettings: Codable {
+struct RemoteControlRemoteSceneSettings: Codable, Equatable {
     var scenes: [RemoteControlRemoteSceneSettingsScene]
     var widgets: [RemoteControlRemoteSceneSettingsWidget]
     var selectedSceneId: UUID?
@@ -403,7 +481,7 @@ struct RemoteControlRemoteSceneSettings: Codable {
     }
 }
 
-struct RemoteControlRemoteSceneSettingsScene: Codable {
+struct RemoteControlRemoteSceneSettingsScene: Codable, Equatable {
     var id: UUID
     var widgets: [RemoteControlRemoteSceneSettingsSceneWidget]
 
@@ -420,14 +498,18 @@ struct RemoteControlRemoteSceneSettingsScene: Codable {
     }
 }
 
-struct RemoteControlRemoteSceneSettingsSceneWidgetLayout: Codable {
+struct RemoteControlRemoteSceneSettingsSceneWidgetLayout: Codable, Equatable {
     let x: Double
     let y: Double
     let size: Double
     let alignment: SettingsAlignment
+    var cropX: Double?
+    var cropY: Double?
+    var cropWidth: Double?
+    var cropHeight: Double?
 }
 
-struct RemoteControlRemoteSceneSettingsSceneWidget: Codable {
+struct RemoteControlRemoteSceneSettingsSceneWidget: Codable, Equatable {
     let id: UUID
     let layout: RemoteControlRemoteSceneSettingsSceneWidgetLayout
 
@@ -436,7 +518,11 @@ struct RemoteControlRemoteSceneSettingsSceneWidget: Codable {
         layout = RemoteControlRemoteSceneSettingsSceneWidgetLayout(x: widget.layout.x,
                                                                    y: widget.layout.y,
                                                                    size: widget.layout.size,
-                                                                   alignment: widget.layout.alignment)
+                                                                   alignment: widget.layout.alignment,
+                                                                   cropX: widget.layout.crop.x,
+                                                                   cropY: widget.layout.crop.y,
+                                                                   cropWidth: widget.layout.crop.width,
+                                                                   cropHeight: widget.layout.crop.height)
     }
 
     func toSettings() -> SettingsSceneWidget {
@@ -445,11 +531,15 @@ struct RemoteControlRemoteSceneSettingsSceneWidget: Codable {
         widget.layout.y = layout.y
         widget.layout.size = layout.size
         widget.layout.alignment = layout.alignment
+        widget.layout.crop = .init(x: layout.cropX ?? 0,
+                                   y: layout.cropY ?? 0,
+                                   width: layout.cropWidth ?? 1,
+                                   height: layout.cropHeight ?? 1)
         return widget
     }
 }
 
-struct RemoteControlRemoteSceneSettingsWidget: Codable {
+struct RemoteControlRemoteSceneSettingsWidget: Codable, Equatable {
     let id: UUID
     let enabled: Bool
     let type: RemoteControlRemoteSceneSettingsWidgetType
@@ -521,14 +611,14 @@ struct RemoteControlRemoteSceneSettingsWidget: Codable {
     }
 }
 
-enum RemoteControlRemoteSceneSettingsWidgetType: Codable {
+enum RemoteControlRemoteSceneSettingsWidgetType: Codable, Equatable {
     case browser(data: RemoteControlRemoteSceneSettingsWidgetTypeBrowser)
     case text(data: RemoteControlRemoteSceneSettingsWidgetTypeText)
     case map(data: RemoteControlRemoteSceneSettingsWidgetTypeMap)
     case scene(data: RemoteControlRemoteSceneSettingsWidgetTypeScene)
 }
 
-struct RemoteControlRemoteSceneSettingsWidgetTypeBrowser: Codable {
+struct RemoteControlRemoteSceneSettingsWidgetTypeBrowser: Codable, Equatable {
     let url: String
     let width: Int
     let height: Int
@@ -557,7 +647,7 @@ struct RemoteControlRemoteSceneSettingsWidgetTypeBrowser: Codable {
     }
 }
 
-struct RemoteControlRemoteSceneSettingsWidgetTypeText: Codable {
+struct RemoteControlRemoteSceneSettingsWidgetTypeText: Codable, Equatable {
     let formatString: String
     let backgroundColor: RgbColor
     let clearBackgroundColor: Bool
@@ -606,7 +696,7 @@ struct RemoteControlRemoteSceneSettingsWidgetTypeText: Codable {
     }
 }
 
-enum RemoteControlRemoteSceneSettingsHorizontalAlignment: Codable {
+enum RemoteControlRemoteSceneSettingsHorizontalAlignment: Codable, Equatable {
     case leading
     case trailing
     case center
@@ -634,7 +724,7 @@ enum RemoteControlRemoteSceneSettingsHorizontalAlignment: Codable {
     }
 }
 
-struct RemoteControlRemoteSceneSettingsWidgetTypeMap: Codable {
+struct RemoteControlRemoteSceneSettingsWidgetTypeMap: Codable, Equatable {
     let northUp: Bool
 
     init(map: SettingsWidgetMap) {
@@ -648,16 +738,18 @@ struct RemoteControlRemoteSceneSettingsWidgetTypeMap: Codable {
     }
 }
 
-struct RemoteControlRemoteSceneSettingsWidgetTypeScene: Codable {
+private let noSceneId = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+
+struct RemoteControlRemoteSceneSettingsWidgetTypeScene: Codable, Equatable {
     let sceneId: UUID
 
     init(scene: SettingsWidgetScene) {
-        sceneId = scene.sceneId
+        sceneId = scene.sceneId ?? noSceneId
     }
 
     func toSettings() -> SettingsWidgetScene {
         let scene = SettingsWidgetScene()
-        scene.sceneId = sceneId
+        scene.sceneId = sceneId == noSceneId ? nil : sceneId
         return scene
     }
 }
@@ -933,7 +1025,6 @@ struct RemoteControlStatusTopRight: Codable {
     var srtlaRtts: RemoteControlStatusItem?
     var recording: RemoteControlStatusItem?
     var replay: RemoteControlStatusItem?
-    var browserWidgets: RemoteControlStatusItem?
     var moblink: RemoteControlStatusItem?
     var djiDevices: RemoteControlStatusItem?
     var systemMonitor: RemoteControlStatusItem?
@@ -976,43 +1067,139 @@ struct RemoteControlSettingsSrt: Codable {
     let connectionPriorities: [RemoteControlSettingsSrtConnectionPriority]
 }
 
-struct RemoteControlSettingsGimbalPreset: Codable, Identifiable {
+struct RemoteControlSettingsGimbalPreset: Codable, Identifiable, Equatable {
     let id: UUID
     let name: String
 }
 
+struct RemoteControlVideoSource: Codable {
+    let id: String
+    let name: String
+    let position: SettingsSceneCameraPosition
+}
+
+struct RemoteControlSize: Codable {
+    let width: Double
+    let height: Double
+}
+
+struct RemoteControlFontFamily: Codable {
+    let family: String
+    let styles: [String]
+}
+
+struct RemoteControlNamedItem: Codable {
+    let id: UUID
+    let name: String
+}
+
+struct RemoteControlWebRemote: Codable {
+    let enabled: Bool
+    let port: UInt16
+    let deviceName: String
+    let addresses: [String]
+}
+
+struct RemoteControlAppleVoice: Codable {
+    let name: String
+    let identifier: String
+    let language: String
+}
+
+struct RemoteControlAppleVoices: Codable {
+    let language: String
+    let voices: [RemoteControlAppleVoice]
+}
+
+struct RemoteControlEditorOptions: Codable {
+    let fonts: [RemoteControlFontFamily]
+    let luts: [RemoteControlNamedItem]
+    let scoreboardPlayers: [SettingsWidgetScoreboardPlayer]
+    let webRemote: RemoteControlWebRemote
+    let workoutDevices: [RemoteControlNamedItem]
+    let streamDeckLayouts: [RemoteControlNamedItem]
+    let djiDevices: [RemoteControlNamedItem]
+    let appleVoices: [RemoteControlAppleVoices]
+    let showAllSettings: Bool
+    let isPhone: Bool
+    let forceSceneSwitchTransition: Bool
+    let workoutActive: Bool
+    let inactiveVideoSourceSceneIds: [UUID]
+    let canvasSize: RemoteControlSize
+}
+
+struct RemoteControlSettingsTips: Codable {
+    let alertsWidgetId: UUID?
+    let wheelOfLuckWidgetId: UUID?
+    let mediaShareWidgetId: UUID?
+}
+
 struct RemoteControlSettings: Codable {
     var streams: [RemoteControlSettingsStream]
+    var currentStreamId: UUID?
     var scenes: [RemoteControlSettingsScene]
     var autoSceneSwitchers: [RemoteControlSettingsAutoSceneSwitcher]?
     var bitratePresets: [RemoteControlSettingsBitratePreset]
     var mics: [RemoteControlSettingsMic]
     var srt: RemoteControlSettingsSrt
+    var moblinCloud: RemoteControlSettingsTips?
+    var tips: RemoteControlSettingsTips?
+    var zoomPresets: RemoteControlSettingsZoomPresets?
 }
 
-struct RemoteControlStateAutoSceneSwitcher: Codable {
+struct RemoteControlSettingsZoomPresets: Codable {
+    let front: [RemoteControlZoomPreset]
+    let back: [RemoteControlZoomPreset]
+
+    func active(camera: RemoteControlZoomCamera) -> [RemoteControlZoomPreset] {
+        let presets = switch camera.position {
+        case .front:
+            front
+        case .back:
+            back
+        case .other:
+            [RemoteControlZoomPreset]()
+        }
+        return presets.filter { $0.x >= camera.minX && $0.x <= camera.maxX }
+    }
+}
+
+struct RemoteControlStateAutoSceneSwitcher: Codable, Equatable {
     let id: UUID?
 }
 
 struct RemoteControlZoomPreset: Codable, Identifiable {
     let id: UUID
     let name: String
+    let x: Float
 }
 
-struct RemoteControlMacro: Codable, Identifiable {
+enum RemoteControlZoomCameraPosition: String, Codable {
+    case front
+    case back
+    case other
+}
+
+struct RemoteControlZoomCamera: Codable, Equatable {
+    let position: RemoteControlZoomCameraPosition
+    let minX: Float
+    let maxX: Float
+}
+
+struct RemoteControlMacro: Codable, Identifiable, Equatable {
     let id: UUID
     let name: String
     let running: Bool
 }
 
-struct RemoteControlAssistantStreamerState: Codable {
+struct RemoteControlState: Codable, Equatable {
     var scene: UUID?
     var autoSceneSwitcher: RemoteControlStateAutoSceneSwitcher?
     var mic: String?
     var bitrate: UUID?
     var zoom: Float?
-    var zoomPresets: [RemoteControlZoomPreset]?
     var zoomPreset: UUID?
+    var zoomCamera: RemoteControlZoomCamera?
     var debugLogging: Bool?
     var streaming: Bool?
     var recording: Bool?
@@ -1025,6 +1212,166 @@ struct RemoteControlAssistantStreamerState: Codable {
     var gimbalTracking: Bool?
     var gimbalPresets: [RemoteControlSettingsGimbalPreset]?
     var macros: [RemoteControlMacro]?
+
+    mutating func applyChanges(from state: Self) -> Self? {
+        var changes = state
+        var changed = false
+        if let scene = state.scene {
+            if scene == self.scene {
+                changes.scene = nil
+            } else {
+                self.scene = scene
+                changed = true
+            }
+        }
+        if let autoSceneSwitcher = state.autoSceneSwitcher {
+            if autoSceneSwitcher == self.autoSceneSwitcher {
+                changes.autoSceneSwitcher = nil
+            } else {
+                self.autoSceneSwitcher = autoSceneSwitcher
+                changed = true
+            }
+        }
+        if let mic = state.mic {
+            if mic == self.mic {
+                changes.mic = nil
+            } else {
+                self.mic = mic
+                changed = true
+            }
+        }
+        if let bitrate = state.bitrate {
+            if bitrate == self.bitrate {
+                changes.bitrate = nil
+            } else {
+                self.bitrate = bitrate
+                changed = true
+            }
+        }
+        if let zoom = state.zoom {
+            if zoom == self.zoom {
+                changes.zoom = nil
+            } else {
+                self.zoom = zoom
+                changed = true
+            }
+        }
+        if let zoomPreset = state.zoomPreset {
+            if zoomPreset == self.zoomPreset {
+                changes.zoomPreset = nil
+            } else {
+                self.zoomPreset = zoomPreset
+                changed = true
+            }
+        }
+        if let zoomCamera = state.zoomCamera {
+            if zoomCamera == self.zoomCamera {
+                changes.zoomCamera = nil
+            } else {
+                self.zoomCamera = zoomCamera
+                changed = true
+            }
+        }
+        if let debugLogging = state.debugLogging {
+            if debugLogging == self.debugLogging {
+                changes.debugLogging = nil
+            } else {
+                self.debugLogging = debugLogging
+                changed = true
+            }
+        }
+        if let streaming = state.streaming {
+            if streaming == self.streaming {
+                changes.streaming = nil
+            } else {
+                self.streaming = streaming
+                changed = true
+            }
+        }
+        if let recording = state.recording {
+            if recording == self.recording {
+                changes.recording = nil
+            } else {
+                self.recording = recording
+                changed = true
+            }
+        }
+        if let previewStream = state.previewStream {
+            if previewStream == self.previewStream {
+                changes.previewStream = nil
+            } else {
+                self.previewStream = previewStream
+                changed = true
+            }
+        }
+        if let muted = state.muted {
+            if muted == self.muted {
+                changes.muted = nil
+            } else {
+                self.muted = muted
+                changed = true
+            }
+        }
+        if let stealthMode = state.stealthMode {
+            if stealthMode == self.stealthMode {
+                changes.stealthMode = nil
+            } else {
+                self.stealthMode = stealthMode
+                changed = true
+            }
+        }
+        if let torchOn = state.torchOn {
+            if torchOn == self.torchOn {
+                changes.torchOn = nil
+            } else {
+                self.torchOn = torchOn
+                changed = true
+            }
+        }
+        if let batteryCharging = state.batteryCharging {
+            if batteryCharging == self.batteryCharging {
+                changes.batteryCharging = nil
+            } else {
+                self.batteryCharging = batteryCharging
+                changed = true
+            }
+        }
+        if let gimbalTracking = state.gimbalTracking {
+            if gimbalTracking == self.gimbalTracking {
+                changes.gimbalTracking = nil
+            } else {
+                self.gimbalTracking = gimbalTracking
+                changed = true
+            }
+        }
+        if let gimbalPresets = state.gimbalPresets {
+            if gimbalPresets == self.gimbalPresets {
+                changes.gimbalPresets = nil
+            } else {
+                self.gimbalPresets = gimbalPresets
+                changed = true
+            }
+        }
+        if let macros = state.macros {
+            if macros == self.macros {
+                changes.macros = nil
+            } else {
+                self.macros = macros
+                changed = true
+            }
+        }
+        if let filters = state.filters {
+            let changedFilters = filters.filter { self.filters?[$0.key] != $0.value }
+            if changedFilters.isEmpty {
+                changes.filters = nil
+            } else {
+                self.filters = (self.filters ?? [:]).merging(changedFilters) { $1 }
+                changes.filters = changedFilters
+                changed = true
+            }
+        }
+        return changed ? changes : nil
+    }
 }
 
 struct RemoteControlScoreboardControl: Codable {

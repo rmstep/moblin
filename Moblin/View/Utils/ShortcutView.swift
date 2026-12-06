@@ -26,18 +26,6 @@ struct WidgetShortcutView: View {
     }
 }
 
-struct ScenesShortcutView: View {
-    let database: Database
-
-    var body: some View {
-        NavigationLink {
-            ScenesSettingsView(database: database)
-        } label: {
-            Label("Scenes", systemImage: "photo.on.rectangle")
-        }
-    }
-}
-
 struct StreamingPlatformsShortcutView: View {
     let model: Model
     let stream: SettingsStream
@@ -98,6 +86,20 @@ struct IngestsShortcutView: View {
             IngestsSettingsView(model: model, database: model.database)
         } label: {
             Label("Ingests", systemImage: "server.rack")
+        }
+    }
+}
+
+struct ScreenCapturesShortcutView: View {
+    let model: Model
+
+    var body: some View {
+        if isMac() {
+            NavigationLink {
+                ScreenCapturesSettingsView(model: model, screenCaptures: model.database.screenCaptures)
+            } label: {
+                Label("Screen captures", systemImage: "rectangle.dashed.badge.record")
+            }
         }
     }
 }

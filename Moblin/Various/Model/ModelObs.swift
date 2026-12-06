@@ -12,6 +12,10 @@ struct ObsSceneMediaSource: Identifiable {
     var input: String
 }
 
+class ObsScreenshot: ObservableObject {
+    @Published var image: CGImage?
+}
+
 @MainActor
 class QuickButtonObs: ObservableObject {
     var sourceFetchScreenshot = false
@@ -27,13 +31,13 @@ class QuickButtonObs: ObservableObject {
     @Published var currentScenePicker: String = ""
     @Published var currentScene: String = ""
     @Published var scenes: [String] = []
-    @Published var screenshot: CGImage?
+    let screenshot = ObsScreenshot()
     @Published var streaming = false
     @Published var fixOngoing = false
     @Published var audioDelay: Int = 0
 
     func startObsSourceScreenshot() {
-        screenshot = nil
+        screenshot.image = nil
         sourceFetchScreenshot = true
         sourceScreenshotIsFetching = false
         sourceScreenshotLatestFetch = nil
@@ -61,12 +65,13 @@ extension Model {
         obsWebSocket?.getSourceScreenshot(name: obsQuickButton.currentScene,
                                           width: stream.obsLowData ? 320 : 640,
                                           onSuccess: { data in
-            let screenshot = UIImage(data: data)?.cgImage
-            self.obsQuickButton.screenshot = screenshot
+            self.obsQuickButton.screenshot.image = UIImage(data: data)?.cgImage
             self.obsQuickButton.sourceScreenshotIsFetching = false
         }, onError: { message in
             logger.debug("Failed to update screenshot with error \(message)")
-            self.obsQuickButton.screenshot = nil
+            if self.obsQuickButton.screenshot.image != nil {
+                self.obsQuickButton.screenshot.image = nil
+            }
             self.obsQuickButton.sourceScreenshotIsFetching = false
         })
     }
@@ -296,19 +301,15 @@ extension Model {
             } else {
                 switchToMainSceneIfNeeded()
             }
-        } else {
-            if isStreamLikelyBroken(now: now) {
-                switchToBrbSceneIfNeeded()
-            } else {
-                if obsQuickButton.currentScene == stream.obsBrbScene {
-                    makeStreamReconnectFixAudioToast()
-                    stopNetStream()
-                    streamState = .disconnected
-                    reconnectTimer.startSingleShot(timeout: 5) {
-                        logger.info("stream: Reconnecting because of OBS scene switcher")
-                        self.startNetStream()
-                    }
-                }
+        } else if isStreamLikelyBroken(now: now) {
+            switchToBrbSceneIfNeeded()
+        } else if obsQuickButton.currentScene == stream.obsBrbScene {
+            makeStreamReconnectFixAudioToast()
+            stopNetStream()
+            streamState = .disconnected
+            reconnectTimer.startSingleShot(timeout: 5) {
+                logger.info("stream: Reconnecting because of OBS scene switcher")
+                self.startNetStream()
             }
         }
     }

@@ -7,7 +7,7 @@ struct WidgetChatSettingsView: View {
     @ObservedObject var chat: SettingsWidgetChat
 
     private func setEffectSettings() {
-        model.getChatEffect(id: widget.id)?.setSettings(settings: chat)
+        model.chatWidgetSettingsChanged(widget: widget)
     }
 
     var body: some View {
@@ -52,21 +52,12 @@ struct WidgetChatSettingsView: View {
         }
         Section {
             Picker("Messages", selection: $chat.maximumNumberOfMessages) {
-                ForEach([1, 2, 3, 4, 5], id: \.self) {
+                ForEach(1 ... 10, id: \.self) {
                     Text(String($0))
                 }
             }
             .onChange(of: chat.maximumNumberOfMessages) { _ in
                 setEffectSettings()
-            }
-            HStack {
-                Text("Height")
-                Slider(value: $chat.height, in: 0.1 ... 1, step: 0.01)
-                    .onChange(of: chat.height) { _ in
-                        setEffectSettings()
-                    }
-                Text(String("\(Int(100 * chat.height))%"))
-                    .frame(width: sliderValuePercentageWidth)
             }
             if database.showAllSettings {
                 Picker("Display style", selection: $chat.displayStyle) {
@@ -79,6 +70,10 @@ struct WidgetChatSettingsView: View {
                 }
                 Toggle("Badges", isOn: $chat.badges)
                     .onChange(of: chat.badges) { _ in
+                        setEffectSettings()
+                    }
+                Toggle("Animated emotes", isOn: $chat.animatedEmotes)
+                    .onChange(of: chat.animatedEmotes) { _ in
                         setEffectSettings()
                     }
                 Toggle("Shared chat icons", isOn: $chat.sharedChatIcons)

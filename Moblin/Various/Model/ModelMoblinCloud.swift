@@ -1,8 +1,10 @@
+import Collections
 import CryptoKit
 import DeviceCheck
 import Foundation
 
 let moblinWebsiteApiUrl = Bundle.main.object(forInfoDictionaryKey: "MoblinWebsiteApiUrl") as! String
+let moblinCloudApiUrl = Bundle.main.object(forInfoDictionaryKey: "MoblinCloudApiUrl") as! String
 private let liveUrl = URL(string: "\(moblinWebsiteApiUrl)/streamers/live")!
 private let challengeUrl = URL(string: "\(moblinWebsiteApiUrl)/streamers/live/challenge")!
 private let appAttestStorage = SimpleStringStorage(key: "moblinWebsiteAppAttest")
@@ -42,6 +44,73 @@ private enum MoblinCloudError: Error {
     case notSupported
     case keyRejected(String)
     case badResponse(String)
+}
+
+private func makeMoblinCloudMediaShareRequest(host: String,
+                                              path: String,
+                                              queryItems: [URLQueryItem]) -> URLRequest
+{
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = host
+    components.path = path
+    components.queryItems = queryItems
+    var request = URLRequest(url: components.url!)
+    request.setValue("https://cloud.moblin.app/", forHTTPHeaderField: "Referer")
+    return request
+}
+
+class MoblinCloudTipEffects {
+    var queue: Deque<(String, String, URL)> = []
+    var player: AudioPlayer?
+    let timer = MainTimer()
+}
+
+class MoblinCloudMediaShare {
+    var widgetId: UUID?
+    var media: MoblinCloudMediaShareMedia?
+    var lastEnded: RemoteControlMediaShareEnded?
+    var started = false
+    let timer = MainTimer()
+    let endedTimer = MainTimer()
+}
+
+struct MoblinCloudMediaShareMedia {
+    let requestId: String
+    let source: RemoteControlMediaShareSource
+    let duration: Int
+
+    func request() -> URLRequest {
+        switch source {
+        case let .youTube(videoId: videoId, start: start):
+            let start = max(start, 0)
+            return makeMoblinCloudMediaShareRequest(
+                host: "www.youtube.com",
+                path: "/embed/\(videoId)",
+                queryItems: [
+                    URLQueryItem(name: "start", value: String(start)),
+                    URLQueryItem(name: "end", value: String(start + duration)),
+                    URLQueryItem(name: "autoplay", value: "1"),
+                    URLQueryItem(name: "playsinline", value: "1"),
+                    URLQueryItem(name: "controls", value: "0"),
+                    URLQueryItem(name: "rel", value: "0"),
+                    URLQueryItem(name: "iv_load_policy", value: "3"),
+                    URLQueryItem(name: "fs", value: "0"),
+                ]
+            )
+        case let .twitchClip(slug: slug):
+            return makeMoblinCloudMediaShareRequest(
+                host: "clips.twitch.tv",
+                path: "/embed",
+                queryItems: [
+                    URLQueryItem(name: "clip", value: slug),
+                    URLQueryItem(name: "parent", value: "cloud.moblin.app"),
+                    URLQueryItem(name: "autoplay", value: "true"),
+                    URLQueryItem(name: "muted", value: "false"),
+                ]
+            )
+        }
+    }
 }
 
 private func describe(_ response: URLResponse, _ data: Data) -> String {
@@ -179,8 +248,8 @@ private func sendLive(channels: [MoblinCloudChannel]) async {
     }
 }
 
-private func makeMoblinCloudUrl(key: String) -> URL? {
-    guard var components = URLComponents(string: moblinWebsiteApiUrl) else {
+private func makeMoblinCloudUrl(url: String, key: String) -> URL? {
+    guard var components = URLComponents(string: url) else {
         return nil
     }
     switch components.scheme {
@@ -231,13 +300,25 @@ extension Model {
     func stopMoblinCloud() {
         moblinCloud?.stop()
         moblinCloud = nil
+        setLowFpsImage()
+    }
+
+    func isMoblinCloudPreviewActive() -> Bool {
+        moblinCloud?.isRequestingPreview() ?? false
+    }
+
+    func sendPreviewToMoblinCloud(preview: Data) {
+        moblinCloud?.sendPreview(preview: preview)
     }
 
     func reloadMoblinCloud() {
         stopMoblinCloud()
         let settings = database.moblinCloud
         let key = settings.key.trim()
-        guard !isMac(), settings.enabled, !key.isEmpty, let url = makeMoblinCloudUrl(key: key) else {
+        guard !isMac(), settings.enabled, !key.isEmpty, let url = makeMoblinCloudUrl(
+            url: settings.url,
+            key: key
+        ) else {
             updateMoblinCloudStatus()
             return
         }
@@ -268,14 +349,32 @@ extension Model {
     }
 
     func getMoblinCloudWheelOfLuckWidget() -> SettingsWidget? {
-        guard let id = database.moblinCloud.wheelOfLuckWidgetId else {
+        guard let id = database.moblinCloud.wheelOfLuckWidgetId,
+              let widget = database.findWidget(id: id),
+              widget.type == .wheelOfLuck
+        else {
             return nil
         }
-        return database.widgets.first(where: { $0.id == id && $0.type == .wheelOfLuck })
+        return widget
     }
 
     func isMoblinCloudWheelOfLuckWidget(widget: SettingsWidget) -> Bool {
         widget.id == database.moblinCloud.wheelOfLuckWidgetId
+    }
+
+    func remoteControlSetMoblinCloudAlertsWidget(id: UUID?) {
+        guard id == nil || database.widgets.contains(where: { $0.id == id && $0.type == .alerts }) else {
+            return
+        }
+        database.moblinCloud.alertsWidgetId = id
+    }
+
+    func remoteControlSetMoblinCloudWheelOfLuckWidget(id: UUID?) {
+        guard id == nil || database.widgets.contains(where: { $0.id == id && $0.type == .wheelOfLuck }) else {
+            return
+        }
+        database.moblinCloud.wheelOfLuckWidgetId = id
+        moblinCloudSendWheelOfLuck()
     }
 
     func moblinCloudSendWheelOfLuck() {
@@ -289,6 +388,102 @@ extension Model {
 
     func moblinCloudSendIcon() {
         moblinCloud?.sendIcon(id: database.iconImage)
+    }
+
+    private func getMoblinCloudMediaShareEffect() -> BrowserEffect? {
+        guard let id = database.moblinCloud.mediaWidgetId else {
+            return nil
+        }
+        return browserEffects[id]
+    }
+
+    func remoteControlSetMoblinCloudMediaShareWidget(id: UUID?) {
+        guard id == nil || database.widgets.contains(where: { $0.id == id && $0.type == .browser }) else {
+            return
+        }
+        database.moblinCloud.mediaWidgetId = id
+        moblinCloudMediaShareWidgetUpdated()
+    }
+
+    func moblinCloudMediaShareEffectsReset() {
+        moblinCloudMediaShare.widgetId = nil
+        moblinCloudMediaShareWidgetUpdated()
+    }
+
+    func moblinCloudMediaShareWidgetUpdated() {
+        let widgetId = database.moblinCloud.mediaWidgetId
+        if widgetId != moblinCloudMediaShare.widgetId {
+            if let oldWidgetId = moblinCloudMediaShare.widgetId, let oldEffect = browserEffects[oldWidgetId] {
+                oldEffect.onVideoPlaying = nil
+                oldEffect.setRequest(request: database.findWidget(id: oldWidgetId)?.browser.getRequest())
+            }
+            moblinCloudMediaShare.widgetId = widgetId
+            if let widgetId, let effect = browserEffects[widgetId] {
+                effect.onVideoPlaying = { [weak self] playing in
+                    self?.moblinCloudMediaShareVideoPlaying(playing: playing)
+                }
+                if let media = moblinCloudMediaShare.media {
+                    moblinCloudStartMediaShare(effect: effect, media: media)
+                } else {
+                    effect.setRequest(request: nil)
+                }
+            }
+        }
+        moblinCloudSendMediaShare()
+    }
+
+    func moblinCloudSendMediaShare() {
+        if getMoblinCloudMediaShareEffect() == nil {
+            moblinCloud?.sendMediaShare(state: .unavailable)
+        } else if let media = moblinCloudMediaShare.media {
+            moblinCloud?.sendMediaShare(state: .playing(requestId: media.requestId))
+        } else {
+            moblinCloud?.sendMediaShare(state: .idle(lastEnded: moblinCloudMediaShare.lastEnded))
+        }
+    }
+
+    private func moblinCloudStartMediaShare(effect: BrowserEffect, media: MoblinCloudMediaShareMedia) {
+        moblinCloudMediaShare.media = media
+        moblinCloudMediaShare.started = false
+        moblinCloudMediaShare.endedTimer.stop()
+        moblinCloudMediaShare.timer.startSingleShot(timeout: 20) {
+            self.moblinCloudMediaShareEnded(reason: .failedToStart)
+        }
+        effect.setRequest(request: media.request())
+    }
+
+    private func moblinCloudMediaShareVideoPlaying(playing: Bool) {
+        guard let media = moblinCloudMediaShare.media else {
+            return
+        }
+        if playing {
+            moblinCloudMediaShare.endedTimer.stop()
+            if !moblinCloudMediaShare.started {
+                moblinCloudMediaShare.started = true
+                moblinCloudMediaShare.timer.startSingleShot(timeout: Double(media.duration) + 15) {
+                    self.moblinCloudMediaShareEnded(reason: .timedOut)
+                }
+            }
+        } else if moblinCloudMediaShare.started {
+            moblinCloudMediaShare.endedTimer.startSingleShot(timeout: 3) {
+                self.moblinCloudMediaShareEnded(reason: .finished)
+            }
+        }
+    }
+
+    func moblinCloudMediaShareEnded(reason: RemoteControlMediaShareEndedReason) {
+        guard let media = moblinCloudMediaShare.media else {
+            return
+        }
+        moblinCloudMediaShare.lastEnded = RemoteControlMediaShareEnded(
+            requestId: media.requestId,
+            reason: reason
+        )
+        moblinCloudMediaShare.media = nil
+        moblinCloudMediaShare.timer.stop()
+        moblinCloudMediaShare.endedTimer.stop()
+        getMoblinCloudMediaShareEffect()?.setRequest(request: nil)
+        moblinCloudSendMediaShare()
     }
 
     func moblinCloudPlayTipAlert(name: String, message: String, amount: String, currency: String) {
@@ -312,7 +507,33 @@ extension Model {
             moblinCloudTipEffect(name: name, message: message, sound: sound)
         case let .wheelOfLuck(count: count):
             moblinCloudTipWheelOfLuck(name: name, message: message, count: count)
+        case let .mediaShare(source: source, duration: duration):
+            moblinCloudPlayMediaShare(name, message, requestId, source, duration)
         }
+    }
+
+    private func moblinCloudPlayMediaShare(
+        _ name: String,
+        _ message: String,
+        _ requestId: String,
+        _ source: RemoteControlMediaShareSource,
+        _ duration: Int
+    ) {
+        let media = MoblinCloudMediaShareMedia(
+            requestId: requestId,
+            source: source,
+            duration: duration.clamped(to: 1 ... 600)
+        )
+        guard let effect = getMoblinCloudMediaShareEffect() else {
+            return
+        }
+        var text = String(localized: "Requested a video")
+        if !message.isEmpty {
+            text += ": \(message)"
+        }
+        moblinCloudAppendChatMessage(name: name, text: text)
+        moblinCloudStartMediaShare(effect: effect, media: media)
+        moblinCloudSendMediaShare()
     }
 
     private func moblinCloudShowTipMessage(name: String, message: String, amount: String, currency: String) {
@@ -334,22 +555,22 @@ extension Model {
         if !message.isEmpty {
             text += ": \(message)"
         }
-        moblinCloudTipEffects.append((name, text, url))
+        moblinCloudTipEffects.queue.append((name, text, url))
         moblinCloudTryNextEffect()
     }
 
     private func moblinCloudTryNextEffect() {
-        guard moblinCloudTipEffectPlayer == nil,
-              let (name, text, url) = moblinCloudTipEffects.popFirst()
+        guard moblinCloudTipEffects.player == nil,
+              let (name, text, url) = moblinCloudTipEffects.queue.popFirst()
         else {
             return
         }
         moblinCloudAppendChatMessage(name: name, text: text)
-        moblinCloudTipEffectPlayer = try? AudioPlayer(contentsOf: url)
-        moblinCloudTipEffectPlayer?.play()
-        let timeUntilNextEffect = (moblinCloudTipEffectPlayer?.duration() ?? 0) + 3
-        moblinCloudTipEffectTimer.startSingleShot(timeout: timeUntilNextEffect) {
-            self.moblinCloudTipEffectPlayer = nil
+        moblinCloudTipEffects.player = try? AudioPlayer(contentsOf: url)
+        moblinCloudTipEffects.player?.play()
+        let timeUntilNextEffect = (moblinCloudTipEffects.player?.duration() ?? 0) + 3
+        moblinCloudTipEffects.timer.startSingleShot(timeout: timeUntilNextEffect) {
+            self.moblinCloudTipEffects.player = nil
             self.moblinCloudTryNextEffect()
         }
     }
@@ -424,6 +645,7 @@ class MoblinCloud {
     private var streamer: RemoteControlStreamer?
     private var requestingStatus = false
     private var statusFilter: RemoteControlStartStatusFilter?
+    private var requestingPreview = false
 
     init(model: Model, url: URL, streamerId: String) {
         self.model = model
@@ -455,11 +677,26 @@ class MoblinCloud {
         streamer?.sendIcon(id: id)
     }
 
-    func stateChanged(state: RemoteControlAssistantStreamerState) {
+    func sendMediaShare(state: RemoteControlMediaShareState) {
+        streamer?.sendMediaShare(state: state)
+    }
+
+    func stateChanged(state: RemoteControlState) {
         guard requestingStatus else {
             return
         }
         streamer?.stateChanged(state: state)
+    }
+
+    func isRequestingPreview() -> Bool {
+        requestingPreview
+    }
+
+    func sendPreview(preview: Data) {
+        guard requestingPreview, let streamer, streamer.isConnected() else {
+            return
+        }
+        streamer.sendPreview(preview: preview)
     }
 
     func sendPeriodicStatus() {
@@ -473,6 +710,11 @@ class MoblinCloud {
     private func setRequestingStatus(_ on: Bool, filter: RemoteControlStartStatusFilter? = nil) {
         requestingStatus = on
         statusFilter = filter
+    }
+
+    private func setRequestingPreview(_ on: Bool) {
+        requestingPreview = on
+        model?.setLowFpsImage()
     }
 }
 
@@ -488,15 +730,17 @@ extension MoblinCloud: RemoteControlStreamerDelegate {
 
     func remoteControlStreamerConnected() {
         setRequestingStatus(false)
-        model?.makeToast(title: String(localized: "Moblin Cloud connected"))
+        setRequestingPreview(false)
         model?.updateMoblinCloudStatus()
         model?.moblinCloudSendWheelOfLuck()
         model?.moblinCloudSendIcon()
+        model?.moblinCloudSendMediaShare()
     }
 
     func remoteControlStreamerDisconnected() {
         setRequestingStatus(false)
-        model?.makeToast(title: String(localized: "Moblin Cloud disconnected"))
+        setRequestingPreview(false)
+        model?.tally.hide()
         model?.updateMoblinCloudStatus()
     }
 
@@ -549,7 +793,17 @@ extension MoblinCloud: RemoteControlStreamerDelegate {
         model?.remoteControlSetLive(on: on)
     }
 
-    func remoteControlStreamerSetPreviewStream(on _: Bool) {}
+    func remoteControlStreamerShowTally(message: String, background: RgbColor, foreground: RgbColor) {
+        model?.tally.show(message: message, background: background, foreground: foreground)
+    }
+
+    func remoteControlStreamerHideTally() {
+        model?.tally.hide()
+    }
+
+    func remoteControlStreamerSetPreviewStream(on: Bool) {
+        model?.remoteControlSetPreviewStream(on: on)
+    }
 
     func remoteControlStreamerSetDebugLogging(on _: Bool) {}
 
@@ -585,13 +839,33 @@ extension MoblinCloud: RemoteControlStreamerDelegate {
         model?.remoteControlSetSrtConnectionPrioritiesEnabled(enabled: enabled)
     }
 
+    func remoteControlStreamerSetMoblinCloudAlertsWidget(id: UUID?) {
+        model?.remoteControlSetMoblinCloudAlertsWidget(id: id)
+    }
+
+    func remoteControlStreamerSetMoblinCloudWheelOfLuckWidget(id: UUID?) {
+        model?.remoteControlSetMoblinCloudWheelOfLuckWidget(id: id)
+    }
+
+    func remoteControlStreamerSetMoblinCloudMediaShareWidget(id: UUID?) {
+        model?.remoteControlSetMoblinCloudMediaShareWidget(id: id)
+    }
+
+    func remoteControlStreamerSkipMoblinCloudMediaShare() {
+        model?.moblinCloudMediaShareEnded(reason: .skipped)
+    }
+
     func remoteControlStreamerTwitchEventSubNotification(message _: String) {}
 
     func remoteControlStreamerChatMessages(history _: Bool, messages _: [RemoteControlChatMessage]) {}
 
-    func remoteControlStreamerStartPreview() {}
+    func remoteControlStreamerStartPreview() {
+        setRequestingPreview(true)
+    }
 
-    func remoteControlStreamerStopPreview() {}
+    func remoteControlStreamerStopPreview() {
+        setRequestingPreview(false)
+    }
 
     func remoteControlStreamerSetRemoteSceneSettings(data _: RemoteControlRemoteSceneSettings) {}
 
@@ -640,13 +914,19 @@ extension MoblinCloud: RemoteControlStreamerDelegate {
         onCompleted(404, [], Data())
     }
 
-    func remoteControlStreamerSetFilter(filter _: RemoteControlFilter, on _: Bool) {}
+    func remoteControlStreamerSetFilter(filter: RemoteControlFilter, on: Bool) {
+        model?.remoteControlSetFilter(filter: filter, on: on)
+    }
 
-    func remoteControlStreamerTriggerReaction(reaction _: RemoteControlReaction) {}
+    func remoteControlStreamerTriggerReaction(reaction: RemoteControlReaction) {
+        model?.handleRemoteControlTriggerReaction(reaction: reaction)
+    }
 
     func remoteControlStreamerMoveToGimbalPreset(id _: UUID) {}
 
-    func remoteControlStreamerSetGimbalTracking(on _: Bool) {}
+    func remoteControlStreamerSetGimbalTracking(on: Bool) {
+        model?.setGimbalTracking(on: on)
+    }
 
     func remoteControlStreamerSetGimbalMovement(x _: Float, y _: Float) {}
 
@@ -662,11 +942,17 @@ extension MoblinCloud: RemoteControlStreamerDelegate {
 
     func remoteControlStreamerStopStats() {}
 
-    func remoteControlStreamerStartMacro(id _: UUID) {}
+    func remoteControlStreamerStartMacro(id: UUID) {
+        model?.startMacro(id: id)
+    }
 
-    func remoteControlStreamerStopMacro(id _: UUID) {}
+    func remoteControlStreamerStopMacro(id: UUID) {
+        model?.stopMacro(id: id)
+    }
 
-    func remoteControlStreamerSendMessage(text _: String) {}
+    func remoteControlStreamerSendMessage(name: String?, text: String) {
+        model?.remoteControlSendMessage(name: name, text: text)
+    }
 
     func remoteControlStreamerMusic(command: RemoteControlMusicCommand,
                                     onCompleted: @escaping (RemoteControlResult, RemoteControlResponse?)
@@ -686,5 +972,93 @@ extension MoblinCloud: RemoteControlStreamerDelegate {
         requestId: String
     ) {
         model?.moblinCloudTip(name: name, message: message, kind: kind, requestId: requestId)
+    }
+
+    func remoteControlStreamerGetScenes() -> [SettingsScene] {
+        model?.remoteControlGetScenes() ?? []
+    }
+
+    func remoteControlStreamerGetWidgets(secrets: Bool) -> [SettingsWidget] {
+        model?.remoteControlGetWidgets(secrets: secrets) ?? []
+    }
+
+    func remoteControlStreamerCreateScene(scene: SettingsScene) -> Bool {
+        model?.remoteControlCreateScene(scene: scene) ?? false
+    }
+
+    func remoteControlStreamerUpdateScene(scene: SettingsScene) -> Bool {
+        model?.remoteControlUpdateScene(scene: scene) ?? false
+    }
+
+    func remoteControlStreamerDeleteScene(id: UUID) -> Bool {
+        model?.remoteControlDeleteScene(id: id) ?? false
+    }
+
+    func remoteControlStreamerGetStream(id: UUID, secrets: Bool) -> SettingsStream? {
+        model?.remoteControlGetStream(id: id, secrets: secrets)
+    }
+
+    func remoteControlStreamerCreateStream(stream: SettingsStream, secrets: Bool) -> Bool {
+        model?.remoteControlCreateStream(stream: stream, secrets: secrets) ?? false
+    }
+
+    func remoteControlStreamerUpdateStream(stream: SettingsStream, secrets: Bool) -> Bool {
+        model?.remoteControlUpdateStream(stream: stream, secrets: secrets) ?? false
+    }
+
+    func remoteControlStreamerDeleteStream(id: UUID) -> Bool {
+        model?.remoteControlDeleteStream(id: id) ?? false
+    }
+
+    func remoteControlStreamerGetChat(secrets: Bool) -> SettingsChat? {
+        model?.remoteControlGetChat(secrets: secrets)
+    }
+
+    func remoteControlStreamerUpdateChat(chat: SettingsChat, secrets: Bool) -> Bool {
+        model?.remoteControlUpdateChat(chat: chat, secrets: secrets) ?? false
+    }
+
+    func remoteControlStreamerGetMacros() -> [SettingsMacrosMacro]? {
+        model?.remoteControlGetMacros()
+    }
+
+    func remoteControlStreamerUpdateMacros(macros: [SettingsMacrosMacro]) -> Bool {
+        model?.remoteControlUpdateMacros(macros: macros) ?? false
+    }
+
+    func remoteControlStreamerCreateWidget(widget: SettingsWidget, sceneIds: [UUID], secrets: Bool) -> Bool {
+        model?.remoteControlCreateWidget(widget: widget, sceneIds: sceneIds, secrets: secrets) ?? false
+    }
+
+    func remoteControlStreamerUpdateWidget(widget: SettingsWidget, secrets: Bool) -> Bool {
+        model?.remoteControlUpdateWidget(widget: widget, secrets: secrets) ?? false
+    }
+
+    func remoteControlStreamerDeleteWidget(id: UUID) -> Bool {
+        model?.remoteControlDeleteWidget(id: id) ?? false
+    }
+
+    func remoteControlStreamerGetAlertsMediaGallery() -> SettingsAlertsMediaGallery {
+        model?.remoteControlGetAlertsMediaGallery() ?? SettingsAlertsMediaGallery()
+    }
+
+    func remoteControlStreamerGetVideoSources() -> [RemoteControlVideoSource] {
+        model?.remoteControlGetVideoSources() ?? []
+    }
+
+    func remoteControlStreamerGetEditorOptions() -> RemoteControlEditorOptions {
+        model?.remoteControlGetEditorOptions() ?? RemoteControlEditorOptions.empty()
+    }
+
+    func remoteControlStreamerSetScoreboardPlayers(players: [SettingsWidgetScoreboardPlayer]) -> Bool {
+        model?.remoteControlSetScoreboardPlayers(players: players) ?? false
+    }
+
+    func remoteControlStreamerGetVideoSourceSnapshot(id: UUID, onCompleted: @escaping (Data?) -> Void) {
+        guard let model else {
+            onCompleted(nil)
+            return
+        }
+        model.remoteControlGetVideoSourceSnapshot(id: id, onCompleted: onCompleted)
     }
 }

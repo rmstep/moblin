@@ -154,8 +154,8 @@ final class AudioUnit: NSObject, @unchecked Sendable {
     var previewEncoder: AudioEncoder?
     private var input: AVCaptureDeviceInput?
     private var output: AVCaptureAudioDataOutput?
-    var muted = false
-    var gain: Float = 1.0
+    private var muted = false
+    private var gain: Float = 1.0
     private var delay = 0.0
     weak var processor: Processor?
     private var selectedBufferedAudioId: UUID?
@@ -346,6 +346,18 @@ final class AudioUnit: NSObject, @unchecked Sendable {
         }
     }
 
+    func setMuted(muted: Bool) {
+        processorPipelineQueue.async {
+            self.muted = muted
+        }
+    }
+
+    func setGain(gain: Float) {
+        processorPipelineQueue.async {
+            self.gain = gain
+        }
+    }
+
     func setDelay(delay: Double) {
         processorPipelineQueue.async {
             self.delay = delay
@@ -523,12 +535,6 @@ final class AudioUnit: NSObject, @unchecked Sendable {
     }
 }
 
-// private var baseTimestamp: Double = .nan
-// private var previousTimestamp: Double = 0.0
-// private var previousSyncedTimestamp: Double = 0.0
-// private var sampleCounter: Double = 0.0
-// private var nowStart: ContinuousClock.Instant?
-
 extension AudioUnit: AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(
         _: AVCaptureOutput,
@@ -541,42 +547,6 @@ extension AudioUnit: AVCaptureAudioDataOutputSampleBufferDelegate {
         // Workaround for audio drift on iPhone 15 Pro Max running iOS 17. Probably issue on more models.
         let presentationTimeStamp = syncTimeToHost(processor: processor, sampleBuffer: sampleBuffer)
         updateBuiltinAudio(sampleBuffer, presentationTimeStamp)
-        // if baseTimestamp.isNaN {
-        //     baseTimestamp = sampleBuffer.presentationTimeStamp.seconds
-        // }
-        // if nowStart == nil {
-        //     nowStart = .now
-        // }
-        // let timestamp = sampleBuffer.presentationTimeStamp.seconds - baseTimestamp
-        // let syncedTimestamp = presentationTimeStamp.seconds - baseTimestamp
-        // let delta = timestamp - previousTimestamp
-        // let deltaSynced = syncedTimestamp - previousSyncedTimestamp
-        // let sampleRate = sampleBuffer.formatDescription?.audioStreamBasicDescription?.mSampleRate ?? 0
-        // let numSamples = sampleBuffer.numSamples
-        // let hostTime = currentPresentationTimeStamp().seconds - baseTimestamp
-        // let sampleTime = sampleCounter / sampleRate
-        // let now = nowStart!.duration(to: .now).seconds
-        // logger.info("""
-        // xxx audio \
-        // r: \(sampleRate) ns: \(numSamples) \
-        // t: \(formatFourDecimals(timestamp)) ts: \(formatFourDecimals(syncedTimestamp)) \
-        // d: \(formatFourDecimals(delta)) ds: \(formatFourDecimals(deltaSynced)) \
-        // c: \(formatFourDecimals(sampleTime)) \
-        // h: \(formatFourDecimals(hostTime)) n: \(formatFourDecimals(now))
-        // """)
-        // if delta > 0.03 || delta < 0.01 || deltaSynced > 0.03 || deltaSynced < 0.01 {
-        //     logger.info("""
-        //     xxx audio abnormal \
-        //     r: \(sampleRate) ns: \(numSamples) \
-        //     t: \(formatFourDecimals(timestamp)) ts: \(formatFourDecimals(syncedTimestamp)) \
-        //     d: \(formatFourDecimals(delta)) ds: \(formatFourDecimals(deltaSynced)) \
-        //     c: \(formatFourDecimals(sampleTime)) \
-        //     h: \(formatFourDecimals(hostTime)) n: \(formatFourDecimals(now))
-        //     """)
-        // }
-        // sampleCounter += Double(numSamples)
-        // previousTimestamp = timestamp
-        // previousSyncedTimestamp = syncedTimestamp
         var sampleBuffer = sampleBuffer
         if let bufferedAudio = appendBufferedBuiltinAudio(sampleBuffer, presentationTimeStamp) {
             sampleBuffer = bufferedAudio.getSampleBuffer(presentationTimeStamp.seconds) ?? sampleBuffer
